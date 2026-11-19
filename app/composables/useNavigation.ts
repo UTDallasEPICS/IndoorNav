@@ -49,6 +49,17 @@ const motionStatus = ref<ProviderStatus['state']>('idle')
 const motionRetryFailed = ref(false) // "Allow motion" was tapped and iOS still said no
 // Location debug log (NUXT_PUBLIC_LOCATION_DEBUG_LOG): the file this run writes to, or null when off
 const debugLogFile = ref<string | null>(null)
+// TEST BRANCH ONLY: which step filter the fusion engine uses ('auto' = particle filter where a floor has a grid)
+type StepFilterKind = 'auto' | 'kalman' | 'particle'
+const STEP_FILTER_KEY = 'test.stepFilterKind'
+function loadStepFilterKind(): StepFilterKind {
+  try {
+    const v = localStorage.getItem(STEP_FILTER_KEY)
+    if (v === 'auto' || v === 'kalman' || v === 'particle') return v
+  } catch {}
+  return 'particle'
+}
+const stepFilterKind = ref<StepFilterKind>(loadStepFilterKind())
 let debugLog: FileDebugLog | null = null
 let lastHeardAt = 0 // when we last had a position, or when scanning started
 let service: LocationService | null = null
@@ -76,7 +87,7 @@ export function useNavigation() {
     }
 
     // GPS is off: it was removed from the map page and doesn't help inside SPN1
-    const created = createDeviceLocationService({ gps: false, ...(debugLog && { debugLog: debugLog.log }) })
+    const created = createDeviceLocationService({ gps: false, fusion: { stepFilterKind: stepFilterKind.value }, ...(debugLog && { debugLog: debugLog.log }) })
     service = created
     created.onStatus(status => {
       if (status.provider === 'pdr') {
@@ -170,6 +181,19 @@ export function useNavigation() {
     await service.restartMotion()
   }
 
+  /** TEST BRANCH ONLY: switches the step filter, restarting positioning if it's running so the new filter takes over */
+  async function setStepFilterKind(kind: StepFilterKind) {
+    if (kind === stepFilterKind.value) return
+    stepFilterKind.value = kind
+    try { localStorage.setItem(STEP_FILTER_KEY, kind) } catch {}
+    if (!service) return
+    const holders = users
+    users = 1
+    await stopLocation()
+    await startLocation()
+    users = holders
+  }
+
   function canRoute(start: MapPoint, destination: MapPoint) {
     return start.floor === destination.floor && ROUTABLE_FLOORS.includes(start.floor)
   }
@@ -192,6 +216,8 @@ export function useNavigation() {
     motionStatus: readonly(motionStatus), // step + compass tracking: 'running', 'permission-denied', 'unavailable', ...
     motionRetryFailed: readonly(motionRetryFailed), // retryMotion() was refused again: relaunching the app is the way out
     retryMotion,
+    stepFilterKind: readonly(stepFilterKind), // TEST BRANCH ONLY
+    setStepFilterKind, // TEST BRANCH ONLY
     startLocation,
     stopLocation,
     canRoute,

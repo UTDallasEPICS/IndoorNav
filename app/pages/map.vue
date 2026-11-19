@@ -194,7 +194,11 @@
     </div>
 
     <!-- Test readouts (top left): barometer (SHOW_BAROMETER_DEBUG) and the location debug log, when a build has it on -->
-    <div v-if="SHOW_BAROMETER_DEBUG || debugLogFile" class="debug-readouts" aria-hidden="true">
+    <div class="debug-readouts">
+      <!-- TEST BRANCH ONLY: step filter toggle (particle filter vs Kalman); restarts location when switched -->
+      <button type="button" class="debug-readout filter-toggle" @click="toggleStepFilter">
+        Filter: <strong>{{ stepFilterKind === 'particle' ? 'Particle' : stepFilterKind === 'kalman' ? 'Kalman' : 'Auto' }}</strong> · tap to switch
+      </button>
       <!-- Barometer readout for testing floor changes. Remove before release. -->
       <div v-if="SHOW_BAROMETER_DEBUG" class="debug-readout">
         <template v-if="barometerReading?.pressureHpa">
@@ -347,7 +351,9 @@ import { resolveLegend, legendRows } from '~/utils/legend'
 import { buildDirections, enclosingRoom, locateOnRoute, instructionAt, OFF_ROUTE_M, NOW_M } from '~/utils/directions'
 
 // Core module (composables/useNavigation.ts): live location from the location module, and A* routes on the device
-const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion } = useNavigation()
+const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion, stepFilterKind, setStepFilterKind } = useNavigation()
+// TEST BRANCH ONLY: flip between the particle filter and StepKalman
+const toggleStepFilter = () => setStepFilterKind(stepFilterKind.value === 'particle' ? 'kalman' : 'particle')
 
 // Barometer readout (top left) for testing floor changes on a phone: pressure, height above level 1, vertical
 // speed, and the barometer's floor next to the BLE vote's. Set to false (or delete the readout) before release.
@@ -1486,6 +1492,14 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   pointer-events: none; /* never blocks map drags */
+}
+
+.filter-toggle {
+  pointer-events: auto;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
 
 .rec-dot {
