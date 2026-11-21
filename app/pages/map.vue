@@ -442,7 +442,7 @@ async function loadRooms() { // async: can `await` things like network requests
 
 async function loadLegend() { // the map still works without it, so a failure is only logged
   try {
-    legendEntries.value = await $fetch('/maps/spn-legend.json')
+    legendEntries.value = (await $fetch('/maps/spn-legend.json')).filter(entry => !entry._comment) // _comment entries are templates/notes, not map items
   } catch (err) {
     console.error('Failed to load the map legend.', err)
   }
@@ -791,9 +791,10 @@ const routePoints = computed(() => // "x1,y1 x2,y2 ..." for the <polyline>
 )
 
 // Rooms (on every floor) that have a name, labelled "LOBBY (1.1)" for the suggestions list
+const NOT_DESTINATIONS = new Set(['CORRIDOR', 'CIRC']) // hallways: nobody walks *to* one, so "1.1" means the room, not the corridor
 const namedRooms = computed(() =>
   rooms.value
-    .filter(room => room.name)
+    .filter(room => room.name && !NOT_DESTINATIONS.has(room.name))
     .map(room => ({ ...room, label: `${room.name} (${room.number})` }))
 )
 

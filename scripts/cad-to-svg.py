@@ -31,11 +31,8 @@ KEEP_LAYERS = {
     "A-GLAZ-MULL",
     "A-CONCRETE",
     "A-SHAFT",
-    "A-STAIR",
-    "A-DOOR",
     # Level 2 names its layers differently
     "A-EXST",  # exterior walls, columns, atrium edge
-    "A-STAIRS",
     "A-FLOR",
     "A-GLAZ-CWMG",  # curtain wall
     "A-ROOM NUMBER",
@@ -43,7 +40,12 @@ KEEP_LAYERS = {
 
 # Not drawn, to keep the map uncluttered (find_rooms still reads the names for search),
 # but still counted in the map's frame so room positions and the route grid line up as before.
-FRAME_ONLY_LAYERS = {"A-ROOM NAME"}
+FRAME_ONLY_LAYERS = {
+    "A-ROOM NAME",
+    "A-DOOR",  # door leaves and swing arcs: the gap in the wall still shows the doorway (fill_walls still reads it to close wall ends)
+    "A-STAIR",  # stair treads and UP/DN arrows: the legend's coloured stair outline marks the stairs instead
+    "A-STAIRS",  # level 2's name for A-STAIR
+}
 
 # A room name counts as belonging to a room number if it is this close (in
 # drawing units, inches) to the number's label.
@@ -85,9 +87,21 @@ def find_rooms(msp):
         # Top line first
         room["name"] = " ".join(text for _, text in sorted(room.pop("names"), reverse=True))
 
+    hallway_labels = [room["label"] for room in rooms if is_hallway(room)]  # taken now: move_to_leader_dots drops room["label"]
     leaders = move_to_leader_dots(msp, rooms)  # after the names (they're matched to the text), before the outlines (found from the position)
     add_outlines(msp, rooms)
-    return rooms, leaders
+    return rooms, leaders, hallway_labels
+
+
+# Hallway numbers are left off the map picture (they're still in the rooms JSON for search and routing).
+# SPN numbers hallways and lobbies by zone, one digit after the dot plus an optional letter (1.1, 1.1B, 2.2C),
+# and leaves their name blank or calls them CORRIDOR/LOBBY; 1.2 UT DESIGN has a zone number but is a real room.
+HALLWAY_NUMBER = re.compile(r"\d\.\d[A-Z]?")
+HALLWAY_NAMES = {"", "CORRIDOR", "LOBBY"}
+
+
+def is_hallway(room):
+    return bool(HALLWAY_NUMBER.fullmatch(room["number"])) and room["name"] in HALLWAY_NAMES
 
 
 # ============================================================================================
@@ -238,7 +252,7 @@ def put_labels_in_rooms(msp, matches):
 # loose ends are within WALL_END_GAP of each other; a bigger gap leaves that wall hollow.
 # ============================================================================================
 
-WALL_LAYERS = KEEP_LAYERS - {"A-ROOM NUMBER", "A-DOOR", "A-STAIR", "A-STAIRS", "A-FLOR"}  # walls, columns, windows and glass (one fill colour for all)
+WALL_LAYERS = KEEP_LAYERS - {"A-ROOM NUMBER", "A-FLOR"}  # walls, columns, windows and glass (one fill colour for all)
 DOOR_LAYERS = {"A-DOOR"}  # loose door-frame lines close the end of a wall at a doorway; the doors themselves are never filled
 WALL_MAX_THICKNESS = 24  # inches: a closed shape thinner than this is a wall
 WALL_FILL = "#55565e"  # dark grey, under the black lines
@@ -538,8 +552,12 @@ def main(src, svg_dst, rooms_dst=None):
     # label is moved, for the same reason.
     content = render(KEEP_LAYERS | FRAME_ONLY_LAYERS).player().bbox()
 
-    rooms, leaders = find_rooms(msp)
+    rooms, leaders, hallway_labels = find_rooms(msp)
     put_labels_in_rooms(msp, leaders)  # small rooms: number inside the room, no leader line
+    for label in hallway_labels:
+        if label.is_alive:
+            msp.delete_entity(label)  # hallway numbers off the picture (after the frame is measured, so nothing shifts)
+    print(f"hallway numbers hidden: {len(hallway_labels)}")
     fills, joins = fill_walls(msp)  # solid walls; also takes the columns out of the drawing
 
     backend = render(KEEP_LAYERS)  # what the map shows
