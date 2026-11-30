@@ -7,7 +7,7 @@
 // allowed) where each map's 0–1 edges fall, by floor. Fitted so the grid's walls land on
 // the map's walls; re-fit a floor if its grid or map SVG is regenerated.
 export const GRID_BOUNDS = {
-  1: { top: 72.5, bottom: 445.75, left: 21.25, right: 844.25 }, // SPN-level1.txt (86% of wall cells on a wall)
+  1: { top: 75, bottom: 448.25, left: 14.25, right: 837.25 }, // SPN-level1.txt. Fitted at top 72.5 / bottom 445.75 / left 21.25 / right 844.25, then nudged by hand (2026-11-30) to match hallways and doors on a phone: top/bottom +2.5 (route ~2.5 cells up), left/right -7 (route ~7 cells right). Change a pair by the same amount to nudge it again
   2: { top: 87.25, bottom: 407.25, left: 31.25, right: 837 } // SPN-level2.txt (walls match; extra cells are furniture)
 }
 

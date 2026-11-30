@@ -98,19 +98,6 @@
         <polyline class="line" :points="routePoints" /> <!-- lime line through every node, in order -->
       </svg>
 
-      <!-- Accuracy circle: you're probably somewhere inside it. Moves and zooms with the map.
-           Only for the live location; a location you set by hand is exact. Centred on the arrow
-           (arrowLocation), so while navigating it snaps onto the route line together with the arrow. -->
-      <div
-        v-if="ready && step !== 'pick' && !manualLocation && arrowLocation?.floor === mapFloor"
-        class="accuracy-circle"
-        :style="{
-          width: `${accuracyRadius * 2}px`,
-          height: `${accuracyRadius * 2}px`,
-          transform: `translate(${toScreenX(arrowLocation.x)}px, ${toScreenY(arrowLocation.y)}px) translate(-50%, -50%)`
-        }"
-      /> <!-- the second translate centres the circle on the point -->
-
       <!-- Setting your location by hand: marker fixed in the middle of the visible map; the map moves under it -->
       <div
         v-if="ready && step === 'pick'"
@@ -126,15 +113,6 @@
         </svg>
       </div>
 
-      <!-- "You are here" arrow pinned to the map, pointing the way you're heading. Same size on screen at any zoom. -->
-      <div
-        v-else-if="ready && arrowLocation?.floor === mapFloor"
-        class="location-marker"
-        :class="{ shown: viewReady }"
-        :style="{ transform: `translate(${toScreenX(arrowLocation.x)}px, ${toScreenY(arrowLocation.y)}px)` }"
-      > <!-- v-else-if: shown when the v-if above is false; moves with the map via toScreenX/Y -->
-        <AppLogo :size="28" :style="{ transform: `rotate(${markerRotation}deg)` }" /> <!-- components/AppLogo.vue -->
-      </div>
 
       <!-- Destination pin: the tip of the pin sits on the searched room -->
       <!-- out-in: the old pin shrinks away first, then the new one bursts in -->
@@ -151,6 +129,18 @@
           </svg>
         </div>
       </Transition>
+
+      <!-- "You are here": white disc, green accuracy circle, arrow. One element, so the three always move together -->
+      <div
+        v-if="ready && step !== 'pick' && arrowLocation?.floor === mapFloor"
+        class="location-marker"
+        :class="{ shown: viewReady }"
+        :style="{ transform: `translate(${toScreenX(arrowLocation.x)}px, ${toScreenY(arrowLocation.y)}px)` }"
+      > <!-- last thing in the map, so it's drawn over the map, route line and pins; the legend, banner and sheet sit outside <main> and stay over it -->
+        <div class="marker-disc" /> <!-- bottom: white disc, so the marker stands out on any part of the map -->
+        <div class="marker-accuracy" :style="{ width: `${accuracySize}px`, height: `${accuracySize}px` }" /> <!-- middle: see-through green circle; you're probably inside it -->
+        <AppLogo :size="28" class="marker-arrow" :style="{ transform: `translate(-50%, -50%) rotate(${markerRotation}deg)` }" /> <!-- top: the arrow, turned to your heading (components/AppLogo.vue) -->
+      </div>
 
       <div v-if="!ready && !error" class="status"> <!-- until the map and rooms have loaded -->
         Loading map...
@@ -423,6 +413,10 @@ const WIDTH_PER_METER = 0.00782
 const accuracyRadius = computed(() => // circle radius in screen px (metres -> plan widths -> px)
   locationFix.value ? locationFix.value.accuracyM * WIDTH_PER_METER * imageWidth.value * scale.value : 0
 )
+const MARKER_DISC = 40 // px; the white disc under the arrow (keep in step with --disc-size in the CSS)
+const accuracySize = computed(() => // green circle's width in px: the accuracy circle, but never smaller than the white disc
+  manualLocation.value ? MARKER_DISC : Math.max(accuracyRadius.value * 2, MARKER_DISC) // a hand-set location is exact, so just the disc's size
+)
 
 const arrowLocation = computed(() => { // where the arrow is drawn: on the route line while navigating, else userLocation
   const fix = locationFix.value
@@ -544,7 +538,7 @@ function goToMyLocation() {
 // Keep the arrow centred as live fixes come in, until the user drags the map away
 watch(() => ready.value && arrowLocation.value, point => { // the arrow, so the view follows it along the route
   if (!point || !following.value || step.value === 'pick' || isPanning.value) return
-  showPoint(point)
+  followPoint(point) // chase, not flyTo: fixes arrive many times a second and a restarted flyTo never gets going
 })
 
 // ---- Floors ----
@@ -633,6 +627,7 @@ let animationFrame = null
 let onArrive = null // runs when the current flyTo ends, or is cut short
 
 function stopAnimation() {
+  stopFollowing() // the follow chase too, so a drag or a glide never fights it
   cancelAnimationFrame(animationFrame)
   animationFrame = null
   finishFlight()
@@ -686,6 +681,36 @@ function flyTo(fx, fy, targetScale = scale.value, whenArrived = null) {
   }
 
   animationFrame = requestAnimationFrame(step)
+}
+
+const FOLLOW_TIME = 100 // ms; how quickly the view chases the arrow (smaller = snappier). About 15% of the gap per frame at 60 fps
+let followFrame = null // the chase's animation frame, or null when the view has caught up
+let followTarget = null // { x, y } the chase is heading to; each new fix just moves it, so the chase keeps its speed
+
+function followPoint(point) { // keep a moving point centred: unlike flyTo, a new point doesn't restart from a standstill
+  if (point.floor !== mapFloor.value) { showPoint(point); return } // another floor: switch and glide there as usual
+  followTarget = point
+  if (animationFrame) return // a flyTo (Find Route, compass button) is running; the next fix after it ends picks up the chase
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { centerOn(point.x, point.y); return } // no motion: jump
+  if (followFrame) return // already chasing; it reads the new target on its next frame
+
+  let last = performance.now()
+  function chase(now) { // once per screen frame until the view reaches the target
+    const share = 1 - Math.exp(-(now - last) / FOLLOW_TIME) // the share of the remaining gap to close this frame; using the time since the last frame keeps the speed the same at 60 or 120 fps
+    last = now
+    const { x, y } = visibleCenter()
+    const nx = x + (followTarget.x - x) * share, ny = y + (followTarget.y - y) * share
+    const leftPx = Math.hypot((followTarget.x - nx) * imageWidth.value, (followTarget.y - ny) * imageHeight.value) * scale.value // gap left, in screen pixels
+    if (leftPx < 0.5) { centerOn(followTarget.x, followTarget.y); followFrame = null; return } // close enough to be invisible: land and stop
+    centerOn(nx, ny)
+    followFrame = requestAnimationFrame(chase)
+  }
+  followFrame = requestAnimationFrame(chase)
+}
+
+function stopFollowing() { // stop the chase where it is (the user grabbed the map, a flyTo starts, the page closes)
+  cancelAnimationFrame(followFrame)
+  followFrame = null
 }
 
 // ---- Zoom ----
@@ -1161,20 +1186,40 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 
 /* You are here: the app's arrow, centred on the point and turned to the heading */
 .location-marker {
-  --marker-size: 28px; /* same as the AppLogo size */
+  --disc-size: 40px; /* same as MARKER_DISC in the script */
 
   position: absolute;
   top: 0;
   left: 0;
-  width: var(--marker-size);
-  height: var(--marker-size);
-  margin-left: calc(var(--marker-size) / -2); /* the transform moves the top-left corner to the point */
-  margin-top: calc(var(--marker-size) / -2);
-  display: grid;
-  pointer-events: none;
+  width: 0; /* a zero-size anchor at the point; the three layers are centred on it */
+  height: 0;
+  pointer-events: none; /* drags go to the map */
 }
 
-.location-marker svg {
+.marker-disc,
+.marker-accuracy,
+.marker-arrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translate(-50%, -50%); /* centre each layer on the point */
+}
+
+.marker-disc {
+  width: var(--disc-size);
+  height: var(--disc-size);
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-floating); /* lifts it off the map */
+}
+
+.marker-accuracy {
+  border: 2px solid var(--color-location);
+  border-radius: 50%;
+  background: var(--color-location-soft); /* see-through, so the disc and rooms show under it */
+}
+
+.marker-arrow {
   transition: transform 0.3s ease-out; /* turns smoothly between heading updates */
 }
 
@@ -1462,16 +1507,6 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.accuracy-circle {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border: 2px solid var(--color-location);
-  border-radius: 50%;
-  background: var(--color-location-soft); /* see-through, so the rooms show under it */
-  pointer-events: none; /* drags go to the map */
 }
 
 /* ---------------- DIRECTIONS BANNER ---------------- */
