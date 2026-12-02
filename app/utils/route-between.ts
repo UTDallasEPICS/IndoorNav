@@ -2,6 +2,7 @@
 // that floor's grid once, snaps both ends onto open floor, runs A*. Used by pages/map.vue.
 import { cellToMap, mapToCell } from '#shared/grid-map'
 import { parseGrid, findPath, type Grid } from './astar'
+import { blockAreas } from './blocked-areas'
 import { nearestOpenCell } from './nearest-open-cell'
 
 type MapPoint = { x: number, y: number } // fractions (0–1) of the floor plan, like the rooms' x/y
@@ -18,7 +19,7 @@ export function loadRouteGrid(floor: number): Promise<Grid> {
     const file = GRID_FILES[floor]
     if (!file) return Promise.reject(new Error(`No route grid for level ${floor}.`))
     load = $fetch<string>(file, { responseType: 'text' }) // responseType 'text': it's plain text, not JSON
-      .then(parseGrid) // text -> { rows, cols, walls }
+      .then(text => blockAreas(parseGrid(text), floor)) // text -> { rows, cols, walls }, minus places nobody can walk
       .catch(err => { gridLoads.delete(floor); throw err }) // forget a failed load so the next try loads it again
     gridLoads.set(floor, load)
   }
