@@ -51,13 +51,13 @@ const motionRetryFailed = ref(false) // "Allow motion" was tapped and iOS still 
 const debugLogFile = ref<string | null>(null)
 // TEST BRANCH ONLY: which step filter the fusion engine uses ('auto' = particle filter where a floor has a grid)
 type StepFilterKind = 'auto' | 'kalman' | 'particle'
-const STEP_FILTER_KEY = 'test.stepFilterKind'
+const STEP_FILTER_KEY = 'test.stepFilterKind.v2' // v2: Kalman became the default, so ignore a choice saved before that
 function loadStepFilterKind(): StepFilterKind {
   try {
     const v = localStorage.getItem(STEP_FILTER_KEY)
     if (v === 'auto' || v === 'kalman' || v === 'particle') return v
   } catch {}
-  return 'particle'
+  return 'kalman'
 }
 const stepFilterKind = ref<StepFilterKind>(loadStepFilterKind())
 let debugLog: FileDebugLog | null = null

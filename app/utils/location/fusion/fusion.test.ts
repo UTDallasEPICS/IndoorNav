@@ -316,3 +316,45 @@ describe('FusionEngine dead reckoning without BLE', () => {
     expect(fixes.at(-1)!.timestamp).toBe(20_500)
   })
 })
+
+describe('sliding to corrections', () => {
+  function walkThenCorrect(options: ConstructorParameters<typeof FusionEngine>[1] = {}) {
+    const engine = new FusionEngine(sampleVenue, { stepFilterKind: 'kalman', ...options })
+    const out: LocationFix[] = []
+    engine.onFix((f) => out.push(f))
+    const motion = (t: number) => engine.ingestMotion({ timestamp: t, isMoving: false, headingDeg: 90, headingAccuracyDeg: 20 })
+    motion(0)
+    engine.ingest(bleFix(130, 60, 0))
+    motion(900)
+    const before = out.at(-1)!
+    engine.ingest(bleFix(133, 60, 1000))
+    return { engine, out, motion, before, atCorrection: out.at(-1)! }
+  }
+
+  it('does not jump at a BLE fix, then gets there', () => {
+    const jump = walkThenCorrect({ correctionBlendMs: 0 })
+    const target = jump.atCorrection.enu.e
+    expect(target - jump.before.enu.e).toBeGreaterThan(0.2)
+
+    const slide = walkThenCorrect()
+    expect(Math.abs(slide.atCorrection.enu.e - slide.before.enu.e)).toBeLessThan(1e-9)
+    for (let t = 1200; t <= 11000; t += 200) slide.motion(t)
+    expect(Math.abs(slide.out.at(-1)!.enu.e - target)).toBeLessThan(0.05)
+  })
+
+  it('shows steps at once', () => {
+    const { engine, out, atCorrection } = walkThenCorrect()
+    engine.ingestStep({ timestamp: 1001, lengthM: 0.7, headingDeg: 0, headingAccuracyDeg: 20 })
+    expect(out.at(-1)!.enu.n - atCorrection.enu.n).toBeCloseTo(0.7, 2)
+  })
+
+  it('does not slide across a floor change', () => {
+    const { engine, out } = walkThenCorrect()
+    engine.ingest(bleFix(140, 60, 2000, 'test-l2'))
+    const shown = out.at(-1)!
+    const jump = walkThenCorrect({ correctionBlendMs: 0 })
+    jump.engine.ingest(bleFix(140, 60, 2000, 'test-l2'))
+    expect(shown.floorId).toBe('test-l2')
+    expect(shown.enu.e).toBeCloseTo(jump.out.at(-1)!.enu.e, 9)
+  })
+})

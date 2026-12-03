@@ -52,7 +52,7 @@ export const DEFAULT_BLE_OPTIONS: BleProviderOptions = {
   phoneHeightM: 1.2,
   rssi: DEFAULT_AP_RSSI,
   defaultSigmaDb: 4,
-  extraSigmaDb: 3,
+  extraSigmaDb: 8, // 3 let each fix move the dot too far: more and bigger jumps, worst where BLE is weak
   deviceOffset: { enabled: true, timeConstantMs: 20000, minBeacons: 5, maxDb: 10 }
 }
 

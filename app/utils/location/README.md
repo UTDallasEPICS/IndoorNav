@@ -179,6 +179,9 @@ While the accelerometer and compass run, `FusionEngine` switches from the consta
 - **Standing still averages.** With no steps, BLE fixes are down-weighted (`stationaryMeasurementScale`) and the
   random walk is tiny, so the estimate becomes a running average of every fix since you stopped. In the simulator
   this takes standing jitter from ~2.4 m to ~0.2 m per second.
+- **Corrections slide in.** With StepKalman, the dot slides to each BLE correction (`correctionBlendMs`, 2 s time
+  constant, about 5 s for 90%) while steps still show at once. Off with the particle filter, where it could put the
+  dot in a wall.
 - **Outliers are dropped.** A BLE fix far outside the filter's uncertainty is ignored. If `relocalizeAfter` fixes
   in a row disagree, the filter assumes it's lost (missed steps, bad compass) and restarts at their average.
 - The heading arrow follows the compass (a few updates a second), not the velocity. Indoors the compass can be off
