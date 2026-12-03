@@ -1,13 +1,37 @@
-*.pdf
-*.png
-*.jpg
-*.jpeg
+# Nuxt dev/build outputs
+.output
+.data
+.nuxt
+.nitro
+.cache
+dist
+
+# Node dependencies
 node_modules
-/.nuxt
-/.output
-/android
-/dist
-.vscode/settings.json
-__pycache__/pdf2image.cpython-312.pyc
-__pycache__/pdf2image.cpython-314.pyc
+
+# Logs
+logs
+*.log
+
+# Misc
+.DS_Store
+.fleet
+.idea
+
+# Local env files
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Raw CAD/PDF floor plans (private — never serve or commit)
+cad-source/
+
+# Python bytecode
+__pycache__/
 *.pyc
