@@ -27,7 +27,7 @@ export interface BleProviderOptions {
 
 export const DEFAULT_BLE_OPTIONS: BleProviderOptions = {
   estimator: 'leastSquares',
-  updateIntervalMs: 1000,
+  updateIntervalMs: 500, // was 1000; halved so the dot gets a beacon fix twice a second (2026-12-03, testing)
   staleAfterMs: 4000,
   floorVoteTopN: 4,
   phoneHeightM: 1.2,
