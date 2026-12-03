@@ -5,7 +5,7 @@ import { findPath } from './astar'
 import { FLOOR_CONNECTORS } from './floor-connectors'
 import { nearestOpenCell } from './nearest-open-cell'
 import { lengthM, planRoute, type FloorPoint } from './plan-route'
-import { loadRouteGrid } from './route-between'
+import { loadRouteGrid, loadRoutingGrid } from './route-between'
 
 beforeAll(() => {
   vi.stubGlobal('$fetch', async (path: string) => readFileSync(`public${path}`, 'utf8')) // the real SPN1 grids, read from disk
@@ -89,7 +89,7 @@ describe('planRoute', () => {
   })
 
   it('finds a cross-floor route in well under 2 s (R02)', async () => {
-    await loadRouteGrid(1); await loadRouteGrid(2) // file reading isn't part of route generation
+    await loadRoutingGrid(1); await loadRoutingGrid(2) // file reading isn't part of route generation
     const startedAt = performance.now()
     await planRoute(room(1, '1.7S1'), room(2, '2.2S1')) // far west to far east: every connector is tried
     expect(performance.now() - startedAt).toBeLessThan(2000)
@@ -101,11 +101,19 @@ const OVER_THE_DROP = [[0.494, 0.54], [0.47, 0.55], [0.52, 0.48]] as const
 
 describe('the atrium opening on level 2', () => {
   it('is blocked, so nobody is sent across the drop', async () => {
-    const grid = await loadRouteGrid(2)
+    const grid = await loadRoutingGrid(2)
     for (const [x, y] of OVER_THE_DROP) {
       const [row, col] = mapToCell({ x, y }, 2) as [number, number]
       expect(grid.walls[row * grid.cols + col]).toBe(1)
     }
+  })
+
+  it('is blocked for routes only: the grid the location dot uses keeps it open', async () => {
+    const asDrawn = await loadRouteGrid(2)
+    const routing = await loadRoutingGrid(2)
+    const [row, col] = mapToCell({ x: OVER_THE_DROP[0][0], y: OVER_THE_DROP[0][1] }, 2) as [number, number]
+    expect(asDrawn.walls[row * asDrawn.cols + col]).toBe(0)
+    expect(routing.walls[row * routing.cols + col]).toBe(1)
   })
 
   it('a route from one side to the other goes around it', async () => {
@@ -116,7 +124,7 @@ describe('the atrium opening on level 2', () => {
   })
 
   it('every connector on level 2 can still be reached', async () => {
-    const grid = await loadRouteGrid(2)
+    const grid = await loadRoutingGrid(2)
     const cell = (p: { x: number, y: number }) => nearestOpenCell(grid, mapToCell(p, 2) as [number, number])!
     for (const c of FLOOR_CONNECTORS) {
       expect(findPath(grid, cell(connector('elevator').ends[2]!), cell(c.ends[2]!)), c.id).not.toBeNull()

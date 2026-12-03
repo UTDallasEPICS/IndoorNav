@@ -1,5 +1,6 @@
-// Places a route must never cross even though the grid has them as open floor (R02). Applied to each grid as it
-// loads (utils/route-between.ts), so the fix survives a regenerated grid file.
+// Places a route must never cross even though the grid has them as open floor (R02). Applied only to the grid
+// routes are found on (loadRoutingGrid in utils/route-between.ts), so the fix survives a regenerated grid file and
+// doesn't wall the location dot out of the atrium stairs.
 import { GRID_BOUNDS, mapToCell } from '#shared/grid-map'
 import type { Grid } from './astar'
 

@@ -4,7 +4,7 @@ import { mapToCell } from '#shared/grid-map'
 import { findPath } from './astar'
 import { connectorsBetween, FLOOR_CONNECTORS } from './floor-connectors'
 import { nearestOpenCell } from './nearest-open-cell'
-import { loadRouteGrid } from './route-between'
+import { loadRoutingGrid } from './route-between'
 
 beforeAll(() => {
   vi.stubGlobal('$fetch', async (path: string) => readFileSync(`public${path}`, 'utf8')) // the real grids, read from disk
@@ -28,7 +28,7 @@ describe('FLOOR_CONNECTORS', () => {
 
   it('every end can be walked to from the elevator on its floor (not walled in on the grid)', async () => {
     for (const floor of [1, 2]) {
-      const grid = await loadRouteGrid(floor)
+      const grid = await loadRoutingGrid(floor)
       const snap = (end: { x: number, y: number }) => nearestOpenCell(grid, mapToCell(end, floor) as [number, number])
       const elevator = snap(FLOOR_CONNECTORS.find(c => c.id === 'elevator')!.ends[floor]!)!
       for (const connector of FLOOR_CONNECTORS) {
