@@ -13,7 +13,7 @@ export type { MapPosition }
 
 type MapPoint = { x: number, y: number, floor: number } // fractions (0–1) of that floor's map, like the rooms' x/y
 
-/** Floors with a route grid (public/data/SPN.txt and SPN-level2.txt) */
+/** Floors with a route grid (public/data/SPN-level1.txt and SPN-level2.txt) */
 const ROUTABLE_FLOORS = [1, 2]
 
 /** A position older than this is dropped, so the dot doesn't sit still after we stop hearing beacons */
@@ -120,7 +120,7 @@ export function useNavigation() {
     return start.floor === destination.floor && ROUTABLE_FLOORS.includes(start.floor)
   }
 
-  /** Route as map positions, start to destination. Throws an Error with a message to show the user. */
+  /** Route start to destination: { points } as map positions and { turns } along them. Throws an Error with a message to show the user. */
   async function routeTo(start: MapPoint, destination: MapPoint) {
     if (!canRoute(start, destination)) throw new Error("Routes between floors aren't available yet.")
     return routeBetween(start, destination, start.floor)

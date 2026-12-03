@@ -30,6 +30,38 @@
         @error="onImageError"
       > <!-- ":" before an attribute = its value comes from the script and updates by itself -->
 
+      <!-- Legend areas (public/maps/spn-legend.json): rooms filled in their colour. Same size and position as the
+           floor plan; viewBox 0–1 so the outlines' fractions are used as-is. Under the destination fill and route. -->
+      <svg
+        v-if="ready && legendShown && legendAreasHere.length"
+        class="legend-areas"
+        viewBox="0 0 1 1"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        :style="{
+          width: `${imageWidth * scale}px`,
+          height: `${imageHeight * scale}px`,
+          transform: `translate(${offsetX}px, ${offsetY}px)`
+        }"
+      >
+        <polygon
+          v-for="area in legendAreasHere"
+          :key="`${area.number}-${area.name}`"
+          :points="area.outline.map(point => point.join(',')).join(' ')"
+          :style="{ fill: area.color, stroke: area.color }"
+        /> <!-- see-through fill comes from fill-opacity in the CSS -->
+      </svg>
+
+      <!-- Legend points: a dot on rooms with type "point" (or no outline). Same size on screen at any zoom. -->
+      <template v-if="ready && legendShown">
+        <div
+          v-for="point in legendPointsHere"
+          :key="`${point.number}-${point.name}`"
+          class="legend-point"
+          :style="{ '--c': point.color, transform: `translate(${toScreenX(point.x)}px, ${toScreenY(point.y)}px)` }"
+        />
+      </template>
+
       <!-- Destination room filled in. Same size and position as the floor plan, and its
            viewBox is 0–1 so the outline's fractions can be used as-is. -->
       <Transition name="room-fill"> <!-- fades the fill in/out using the .room-fill-* classes in the CSS -->
@@ -66,18 +98,6 @@
         <polyline class="line" :points="routePoints" /> <!-- lime line through every node, in order -->
       </svg>
 
-      <!-- Accuracy circle: you're probably somewhere inside it. Moves and zooms with the map.
-           Only for the live location; a location you set by hand is exact. -->
-      <div
-        v-if="ready && step !== 'pick' && !manualLocation && locationFix?.floor === mapFloor"
-        class="accuracy-circle"
-        :style="{
-          width: `${accuracyRadius * 2}px`,
-          height: `${accuracyRadius * 2}px`,
-          transform: `translate(${toScreenX(locationFix.x)}px, ${toScreenY(locationFix.y)}px) translate(-50%, -50%)`
-        }"
-      /> <!-- the second translate centres the circle on the point -->
-
       <!-- Setting your location by hand: marker fixed in the middle of the visible map; the map moves under it -->
       <div
         v-if="ready && step === 'pick'"
@@ -93,15 +113,6 @@
         </svg>
       </div>
 
-      <!-- "You are here" arrow pinned to the map, pointing the way you're heading. Same size on screen at any zoom. -->
-      <div
-        v-else-if="ready && arrowLocation?.floor === mapFloor"
-        class="location-marker"
-        :class="{ shown: viewReady }"
-        :style="{ transform: `translate(${toScreenX(arrowLocation.x)}px, ${toScreenY(arrowLocation.y)}px)` }"
-      > <!-- v-else-if: shown when the v-if above is false; moves with the map via toScreenX/Y -->
-        <AppLogo :size="28" :style="{ transform: `rotate(${markerRotation}deg)` }" /> <!-- components/AppLogo.vue -->
-      </div>
 
       <!-- Destination pin: the tip of the pin sits on the searched room -->
       <!-- out-in: the old pin shrinks away first, then the new one bursts in -->
@@ -119,6 +130,18 @@
         </div>
       </Transition>
 
+      <!-- "You are here": white disc, green accuracy circle, arrow. One element, so the three always move together -->
+      <div
+        v-if="ready && step !== 'pick' && arrowLocation?.floor === mapFloor"
+        class="location-marker"
+        :class="{ shown: viewReady }"
+        :style="{ transform: `translate(${toScreenX(arrowLocation.x)}px, ${toScreenY(arrowLocation.y)}px)` }"
+      > <!-- last thing in the map, so it's drawn over the map, route line and pins; the legend, banner and sheet sit outside <main> and stay over it -->
+        <div class="marker-disc" /> <!-- bottom: white disc, so the marker stands out on any part of the map -->
+        <div class="marker-accuracy" :style="{ width: `${accuracySize}px`, height: `${accuracySize}px` }" /> <!-- middle: see-through green circle; you're probably inside it -->
+        <AppLogo :size="28" class="marker-arrow" :style="{ transform: `translate(-50%, -50%) rotate(${markerRotation}deg)` }" /> <!-- top: the arrow, turned to your heading (components/AppLogo.vue) -->
+      </div>
+
       <div v-if="!ready && !error" class="status"> <!-- until the map and rooms have loaded -->
         Loading map...
       </div>
@@ -127,6 +150,18 @@
         {{ error }} <!-- {{ }} prints a value from the script -->
       </div>
     </main>
+
+    <!-- Legend button, top left (the floor switcher has the top right). Opens the legend panel. -->
+    <button
+      class="legend-button"
+      type="button"
+      :aria-pressed="legendOpen"
+      aria-label="Map legend"
+      @click="legendOpen = !legendOpen"
+    > <!-- tap again to close -->
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+      Legend
+    </button>
 
     <!-- Floor switcher, top right. Outside <main> so taps don't start a map drag. -->
     <div class="floor-toggle" role="group" aria-label="Floor">
@@ -142,6 +177,20 @@
       > <!-- v-for: one button per entry in FLOORS; :key tells Vue which button is which -->
         {{ option.level }}
       </button>
+    </div>
+
+    <!-- Turn-by-turn banner while a route is showing: the next step, and a chip with the one after it -->
+    <div v-if="directionView" ref="directionBar" class="direction-bar">
+      <div class="direction-card">
+        <DirectionIcon :type="directionView.icon" class="direction-card-icon" /> <!-- components/DirectionIcon.vue -->
+        <div>
+          <div class="direction-action">{{ directionView.action }}</div> <!-- what to do: the big text -->
+          <div class="direction-detail">{{ directionView.detail }}</div> <!-- how far, in steps: small -->
+        </div>
+      </div>
+      <div v-if="thenView" class="direction-then">
+        Then <DirectionIcon :type="thenView.icon" class="direction-then-icon" /> {{ thenView.text }}
+      </div>
     </div>
 
     <!-- Barometer readout for testing floor changes (SHOW_BAROMETER_DEBUG). Remove before release. -->
@@ -204,6 +253,17 @@
         </button>
       </template>
 
+      <template v-else-if="route"> <!-- navigating: where you're going, and End -->
+        <div class="trip">
+          <DirectionIcon type="arrive" class="trip-icon" />
+          <div class="trip-text">
+            <div class="trip-label">Going to<template v-if="route.room.floor !== 1"> · Level {{ route.room.floor }}</template></div>
+            <div class="trip-destination">{{ route.room.label }}</div>
+          </div>
+          <button class="end-button" type="button" @click="endNavigation">End</button>
+        </div>
+      </template>
+
       <template v-else> <!-- destination search -->
         <div class="sheet-header">
           <h2>Enter Destination</h2>
@@ -256,13 +316,17 @@
         </form>
       </template>
     </section>
+
+    <!-- Legend panel slides up over the sheet (components/MapLegend.vue) -->
+    <MapLegend v-model:shown="legendShown" :open="legendOpen" :rows="legendRows(legendEntries)" @close="legendOpen = false" /> <!-- v-model:shown: the panel's switch turns legendShown on/off -->
   </div>
 </template>
 
 <script setup> // "setup": everything declared here can be used in the template above
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { loadRouteGrid } from '~/utils/route-between'
-import { snapToRoute } from '~/utils/snap-to-route'
+import { resolveLegend, legendRows } from '~/utils/legend'
+import { buildDirections, enclosingRoom, locateOnRoute, instructionAt, OFF_ROUTE_M, NOW_M } from '~/utils/directions'
 
 // Core module (composables/useNavigation.ts): live location from the location module, and A* routes on the device
 const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading } = useNavigation()
@@ -276,12 +340,16 @@ const formatSpeed = speed => (speed == null ? '– m/s' : `${speed >= 0 ? '+' : 
 const mapContainer = ref(null) // ref(): a value the page reacts to; read/write it as .value. Here Vue fills it with the <main ref="mapContainer"> element
 const mapImage = ref(null) // the <img> floor plan
 const sheet = ref(null) // the bottom sheet <section>
+const legendOpen = ref(false) // legend panel showing (Legend button, top left)
+const legendShown = ref(true) // legend colours drawn on the map; the switch in the legend panel turns them off
+const directionBar = ref(null) // the turn-by-turn banner at the top while a route is showing
 
 const error = ref('') // shown on screen whenever it isn't empty
 
 // Natural size of the SVG, read once it has loaded
 const imageWidth = ref(0)
 const imageHeight = ref(0)
+const heightPerWidth = ref({}) // { [floor]: height / width } of each floor plan seen so far; directions need the route floor's, not the one on screen
 
 // scale = rendered size / natural size
 const scale = ref(1)
@@ -306,6 +374,15 @@ const floorMap = computed(() => FLOORS.find(option => option.level === floor.val
 // Rooms of every floor: { number, name, x, y, outline?, floor }, with x/y as
 // fractions (0–1) of that floor plan's width/height
 const rooms = ref([])
+
+// Legend: what to highlight, from public/maps/spn-legend.json; resolveLegend looks up each room's outline or position
+const legendEntries = ref([]) // [{ number, name, label, color, type, legend }]
+const legendShapes = computed(() => resolveLegend(legendEntries.value, rooms.value)) // { areas, points, missing }
+const legendAreasHere = computed(() => legendShapes.value.areas.filter(area => area.floor === mapFloor.value)) // only the floor on screen
+const legendPointsHere = computed(() => legendShapes.value.points.filter(point => point.floor === mapFloor.value))
+watch(() => rooms.value.length && legendShapes.value.missing, missing => { // a typo in the JSON shows up in the console, not silently
+  if (missing?.length) console.warn('Legend rooms not found:', missing.map(entry => `${entry.number} ${entry.name}`))
+})
 
 // Where the map opens: the main lobby (or the middle of level 1 if it's missing)
 const startPoint = computed(() =>
@@ -336,15 +413,17 @@ const WIDTH_PER_METER = 0.00782
 const accuracyRadius = computed(() => // circle radius in screen px (metres -> plan widths -> px)
   locationFix.value ? locationFix.value.accuracyM * WIDTH_PER_METER * imageWidth.value * scale.value : 0
 )
-
-const OFF_ROUTE_M = 5 // further than this from the route line, the arrow shows where you really are
+const MARKER_DISC = 40 // px; the white disc under the arrow (keep in step with --disc-size in the CSS)
+const accuracySize = computed(() => // green circle's width in px: the accuracy circle, but never smaller than the white disc
+  manualLocation.value ? MARKER_DISC : Math.max(accuracyRadius.value * 2, MARKER_DISC) // a hand-set location is exact, so just the disc's size
+)
 
 const arrowLocation = computed(() => { // where the arrow is drawn: on the route line while navigating, else userLocation
   const fix = locationFix.value
-  if (manualLocation.value || !fix || !route.value || route.value.floor !== fix.floor) return userLocation.value // only the live location snaps; a hand-set one is exact
-  const snap = snapToRoute(fix, route.value.points, imageHeight.value / imageWidth.value) // perpendicular onto the nearest part of the line
-  if (!snap || snap.distance / WIDTH_PER_METER > OFF_ROUTE_M) return fix // off route: show the real position
-  return { ...fix, x: snap.x, y: snap.y } // same fix (floor, heading...), moved onto the line
+  const onRoute = routePosition.value // your place on the route (Turn-by-turn directions below), the same one the banner uses
+  if (manualLocation.value || !fix || !onRoute) return userLocation.value // only the live location snaps; a hand-set one is exact
+  if (onRoute.offRouteM > OFF_ROUTE_M) return fix // off route: show the real position
+  return { ...fix, x: onRoute.x, y: onRoute.y } // same fix (floor, heading...), moved onto the line
 })
 
 const ready = computed(() => imageWidth.value > 0 && rooms.value.length > 0) // map image and rooms both loaded
@@ -359,6 +438,7 @@ function onImageLoad() { // the <img> finished loading (first load, or after a f
   imageWidth.value = mapImage.value.naturalWidth
   imageHeight.value = mapImage.value.naturalHeight
   mapFloor.value = floor.value
+  heightPerWidth.value = { ...heightPerWidth.value, [floor.value]: imageHeight.value / imageWidth.value }
 
   if (floorSwitch) {
     finishFloorSwitch()
@@ -379,6 +459,14 @@ async function loadRooms() { // async: can `await` things like network requests
   } catch (err) {
     console.error(err)
     error.value = 'Failed to load the room list.'
+  }
+}
+
+async function loadLegend() { // the map still works without it, so a failure is only logged
+  try {
+    legendEntries.value = await $fetch('/maps/spn-legend.json')
+  } catch (err) {
+    console.error('Failed to load the map legend.', err)
   }
 }
 
@@ -450,7 +538,7 @@ function goToMyLocation() {
 // Keep the arrow centred as live fixes come in, until the user drags the map away
 watch(() => ready.value && arrowLocation.value, point => { // the arrow, so the view follows it along the route
   if (!point || !following.value || step.value === 'pick' || isPanning.value) return
-  showPoint(point)
+  followPoint(point) // chase, not flyTo: fixes arrive many times a second and a restarted flyTo never gets going
 })
 
 // ---- Floors ----
@@ -539,6 +627,7 @@ let animationFrame = null
 let onArrive = null // runs when the current flyTo ends, or is cut short
 
 function stopAnimation() {
+  stopFollowing() // the follow chase too, so a drag or a glide never fights it
   cancelAnimationFrame(animationFrame)
   animationFrame = null
   finishFlight()
@@ -592,6 +681,36 @@ function flyTo(fx, fy, targetScale = scale.value, whenArrived = null) {
   }
 
   animationFrame = requestAnimationFrame(step)
+}
+
+const FOLLOW_TIME = 100 // ms; how quickly the view chases the arrow (smaller = snappier). About 15% of the gap per frame at 60 fps
+let followFrame = null // the chase's animation frame, or null when the view has caught up
+let followTarget = null // { x, y } the chase is heading to; each new fix just moves it, so the chase keeps its speed
+
+function followPoint(point) { // keep a moving point centred: unlike flyTo, a new point doesn't restart from a standstill
+  if (point.floor !== mapFloor.value) { showPoint(point); return } // another floor: switch and glide there as usual
+  followTarget = point
+  if (animationFrame) return // a flyTo (Find Route, compass button) is running; the next fix after it ends picks up the chase
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { centerOn(point.x, point.y); return } // no motion: jump
+  if (followFrame) return // already chasing; it reads the new target on its next frame
+
+  let last = performance.now()
+  function chase(now) { // once per screen frame until the view reaches the target
+    const share = 1 - Math.exp(-(now - last) / FOLLOW_TIME) // the share of the remaining gap to close this frame; using the time since the last frame keeps the speed the same at 60 or 120 fps
+    last = now
+    const { x, y } = visibleCenter()
+    const nx = x + (followTarget.x - x) * share, ny = y + (followTarget.y - y) * share
+    const leftPx = Math.hypot((followTarget.x - nx) * imageWidth.value, (followTarget.y - ny) * imageHeight.value) * scale.value // gap left, in screen pixels
+    if (leftPx < 0.5) { centerOn(followTarget.x, followTarget.y); followFrame = null; return } // close enough to be invisible: land and stop
+    centerOn(nx, ny)
+    followFrame = requestAnimationFrame(chase)
+  }
+  followFrame = requestAnimationFrame(chase)
+}
+
+function stopFollowing() { // stop the chase where it is (the user grabbed the map, a flyTo starts, the page closes)
+  cancelAnimationFrame(followFrame)
+  followFrame = null
 }
 
 // ---- Zoom ----
@@ -716,7 +835,7 @@ function onPointerUp(event) { // finger or mouse lifted: also detects double-tap
 const destination = ref('') // the search box text (v-model in the template)
 const destinationError = ref('')
 const selectedRoom = ref(null) // the room the pin is shown on (null = no pin)
-const route = ref(null) // { points: [{ x, y }, ...], floor } in map fractions, start to destination; null = no line
+const route = ref(null) // { points: [{ x, y }, ...], turns, floor, room, startRoom } in map fractions, start to destination; null = no line
 const routeLoading = ref(false) // true while the route is being found (disables the button)
 const ROUTE_PADDING = 40 // px kept around the route when zooming to fit it
 
@@ -810,9 +929,10 @@ async function findRoute() { // "Find Route" button: find the room, work out the
 
   routeLoading.value = true
   try {
-    const points = await routeTo(start, room) // A* runs right here on the phone
+    const { points, turns } = await routeTo(start, room) // A* runs right here on the phone, then finds the turns
     if (step.value !== 'destination') return // the 📍 button was tapped while waiting
-    route.value = { points, floor: room.floor } // setting this draws the line (on the room's floor)
+    const startRoom = enclosingRoom(rooms.value.filter(r => r.floor === start.floor), start) // starting inside a room (not a hallway)? then step one is leaving it
+    route.value = { points, turns, floor: room.floor, room, startRoom } // setting this draws the line (on the room's floor) and starts the directions
   } catch (err) {
     console.error(err)
     destinationError.value = err.message || 'Something went wrong finding the route.'
@@ -832,7 +952,8 @@ function routeView(points) { // centre and zoom that fit the whole route above t
   const ys = points.map(p => p.y)
   const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
   const { clientWidth, clientHeight } = mapContainer.value
-  const visibleHeight = clientHeight - sheet.value.offsetHeight
+  const topCovered = directionBar.value ? directionBar.value.offsetTop + directionBar.value.offsetHeight : 0 // top buttons plus the directions banner under them
+  const visibleHeight = clientHeight - sheet.value.offsetHeight - 2 * topCovered // the view centres above the sheet, so twice what's covered keeps the route's top clear
 
   const fitScale = Math.min(
     (clientWidth - 2 * ROUTE_PADDING) / (Math.max(maxX - minX, 1e-6) * imageWidth.value), // 1e-6 avoids dividing by 0 for a straight line
@@ -843,6 +964,73 @@ function routeView(points) { // centre and zoom that fit the whole route above t
     y: (minY + maxY) / 2,
     scale: Math.min(maxScale.value, Math.max(minScale.value, fitScale)) // stay inside the zoom limits
   }
+}
+
+// ---- Turn-by-turn directions ----
+
+// Steps for the current route (utils/directions.ts): each turn and the arrival, with metres from the start
+const directions = computed(() => {
+  const ratio = route.value && heightPerWidth.value[route.value.floor]
+  return ratio ? buildDirections(route.value.points, route.value.turns, ratio, WIDTH_PER_METER, route.value.startRoom?.outline ?? null) : null
+})
+
+// Your place on the route, updated with each location. Each update only looks a little way on from the last one
+// (utils/directions.ts), so where the line passes close to itself you don't jump to the wrong part of it.
+const routePosition = ref(null) // { x, y, progressM, offRouteM }, or null with no route / no location on the route's floor
+watch([userLocation, directions], ([here, steps], [, oldSteps] = []) => { // = []: no old values on the first run
+  if (!steps || here?.floor !== route.value.floor) { routePosition.value = null; return }
+  const previous = steps === oldSteps ? routePosition.value : null // a new route: look along all of it
+  routePosition.value = locateOnRoute(steps, here, previous)
+}, { immediate: true })
+
+// What to tell you now (utils/directions.ts): from your place on the route and the way you're facing. Without a
+// location on the route's floor, from the start of the route.
+const instruction = computed(() => {
+  if (!directions.value) return null
+  const here = routePosition.value ? userLocation.value : directions.value.points[0]
+  const onRoute = routePosition.value ?? { ...directions.value.points[0], progressM: 0, offRouteM: 0 }
+  return instructionAt(directions.value, here, onRoute, routePosition.value ? userLocation.value.headingDeg ?? null : null) // the heading (live location only) says "turn around"
+})
+
+// Distances are shown in steps: easier to picture than metres while walking, but kept small next to the action
+const STEP_LENGTH_M = 0.7 // an average walking step (the PDR's steps are 0.5–0.9 m)
+function formatSteps(m) {
+  const steps = Math.max(1, Math.round(m / STEP_LENGTH_M))
+  const shown = steps > 20 ? Math.round(steps / 5) * 5 : steps // nobody counts past 20: round to 5s
+  return `${shown} ${shown === 1 ? 'step' : 'steps'}`
+}
+
+const TO_ROUTE_TEXT = { left: 'Turn left to the route', right: 'Turn right to the route', straight: 'Walk to the route' }
+
+const directionView = computed(() => { // the banner: icon, the action (big) and how far (small)
+  const now = instruction.value
+  if (!now) return null
+  const soon = now.distanceM < NOW_M ? 'now' : `in ${formatSteps(now.distanceM)}`
+  switch (now.action) {
+    case 'exit': return { icon: 'exit', action: 'Exit the room', detail: now.distanceM < NOW_M ? 'the door is here' : `door in ${formatSteps(now.distanceM)}` }
+    case 'left': return { icon: 'left', action: 'Turn left', detail: soon }
+    case 'right': return { icon: 'right', action: 'Turn right', detail: soon }
+    case 'around': return { icon: 'around', action: 'Turn around', detail: 'the route is behind you' }
+    case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: soon }
+    case 'arrived': return { icon: 'arrive', action: 'You\'ve arrived', detail: route.value.room.label }
+    default: return { // 'to-route': off the line, so point back to it
+      icon: now.side ?? 'straight',
+      action: TO_ROUTE_TEXT[now.side] ?? 'Back to the route',
+      detail: `${formatSteps(now.distanceM)} away`
+    }
+  }
+})
+
+const thenView = computed(() => { // the chip under the banner: the step after a turn
+  const now = instruction.value
+  if (!now?.then || !['exit', 'left', 'right'].includes(now.action)) return null
+  return { icon: now.then.type, text: now.then.type === 'arrive' ? 'arrive' : `turn ${now.then.type}` }
+})
+
+function endNavigation() { // "End" button: drop the route and go back to searching
+  clearRoute()
+  destination.value = ''
+  goToMyLocation()
 }
 
 // ---- Lifecycle ----
@@ -872,6 +1060,7 @@ onMounted(() => { // runs once the page is on screen in the browser
   if (mapImage.value?.complete && mapImage.value.naturalWidth) onImageLoad()
 
   loadRooms()
+  loadLegend()
   FLOORS.forEach(option => loadRouteGrid(option.level).catch(() => {})) // start loading each floor's grid now so Find Route is quick; errors show when it's pressed
   startLocation() // BLE positioning; if it's unavailable the user just places themselves by hand
   window.addEventListener('resize', onResize)
@@ -926,6 +1115,31 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   opacity: 1;
 }
 
+.legend-areas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none; /* drags go to the map */
+}
+
+.legend-areas polygon { /* fill and stroke colours come from the JSON (inline style) */
+  fill-opacity: 0.35; /* see-through plain fill, no gradient */
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke; /* 1.5px on screen at any zoom (the viewBox is only 1 unit wide) */
+}
+
+.legend-point { /* small solid dot */
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px; /* the transform moves the top-left corner; this centres the dot on the point */
+  border-radius: 50%;
+  background: var(--c);
+  pointer-events: none;
+}
+
 .room-highlight {
   position: absolute;
   top: 0;
@@ -972,20 +1186,40 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 
 /* You are here: the app's arrow, centred on the point and turned to the heading */
 .location-marker {
-  --marker-size: 28px; /* same as the AppLogo size */
+  --disc-size: 40px; /* same as MARKER_DISC in the script */
 
   position: absolute;
   top: 0;
   left: 0;
-  width: var(--marker-size);
-  height: var(--marker-size);
-  margin-left: calc(var(--marker-size) / -2); /* the transform moves the top-left corner to the point */
-  margin-top: calc(var(--marker-size) / -2);
-  display: grid;
-  pointer-events: none;
+  width: 0; /* a zero-size anchor at the point; the three layers are centred on it */
+  height: 0;
+  pointer-events: none; /* drags go to the map */
 }
 
-.location-marker svg {
+.marker-disc,
+.marker-accuracy,
+.marker-arrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translate(-50%, -50%); /* centre each layer on the point */
+}
+
+.marker-disc {
+  width: var(--disc-size);
+  height: var(--disc-size);
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-floating); /* lifts it off the map */
+}
+
+.marker-accuracy {
+  border: 2px solid var(--color-location);
+  border-radius: 50%;
+  background: var(--color-location-soft); /* see-through, so the disc and rooms show under it */
+}
+
+.marker-arrow {
   transition: transform 0.3s ease-out; /* turns smoothly between heading updates */
 }
 
@@ -1140,6 +1374,42 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 
 /* ---------------- CONTROLS ---------------- */
 
+.legend-button {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top)); /* same height as the floor toggle */
+  left: 16px;
+  height: 46px; /* matches the floor toggle (36px buttons + padding + border) */
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-floating);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.legend-button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.legend-button[aria-pressed='true'] { /* lime while the panel is open */
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
 .floor-toggle {
   position: absolute;
   top: max(16px, env(safe-area-inset-top));
@@ -1239,14 +1509,125 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   stroke-linejoin: round;
 }
 
-.accuracy-circle {
+/* ---------------- DIRECTIONS BANNER ---------------- */
+
+.direction-bar {
   position: absolute;
-  top: 0;
-  left: 0;
-  border: 2px solid var(--color-location);
+  top: calc(max(16px, env(safe-area-inset-top)) + 46px + 10px); /* under the Legend button and floor switcher (46px tall) */
+  left: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end; /* the "then" chip sits under the banner's right end */
+  gap: 8px;
+  pointer-events: none; /* map drags pass through the gaps */
+}
+
+.direction-card {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-left: 6px solid var(--color-primary); /* lime edge, like design 10 */
+  border-radius: 16px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-floating);
+  pointer-events: auto;
+}
+
+.direction-card-icon {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  padding: 10px; /* the arrow sits inside a soft lime circle, like the halo around your location */
   border-radius: 50%;
-  background: var(--color-location-soft); /* see-through, so the rooms show under it */
-  pointer-events: none; /* drags go to the map */
+  background: var(--color-primary-soft);
+  color: var(--color-text);
+  stroke-width: 2; /* thinner than the component's default, so it doesn't overpower the text */
+}
+
+.direction-action {
+  font-size: 20px;
+  font-weight: 600; /* same weight as the Legend button: readable without shouting */
+  line-height: 1.2;
+}
+
+.direction-detail {
+  margin-top: 3px;
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.direction-then {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-floating);
+  pointer-events: auto;
+}
+
+.direction-then-icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+  color: var(--color-text); /* lime is too faint on white */
+}
+
+/* Bottom sheet while navigating: destination and End */
+.trip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.trip-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  color: var(--color-text);
+}
+
+.trip-text {
+  flex: 1;
+  min-width: 0; /* lets a long room name truncate instead of pushing End off screen */
+}
+
+.trip-label {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.trip-destination {
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.end-button {
+  flex: none;
+  height: 44px;
+  padding: 0 22px;
+  border: none;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-error) 14%, var(--color-surface));
+  color: var(--color-error);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.end-button:active {
+  filter: brightness(0.94);
 }
 
 /* ---------------- BOTTOM SHEET ---------------- */
