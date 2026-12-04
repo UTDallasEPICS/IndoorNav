@@ -8,6 +8,7 @@ import { listBeacons } from '~/db/beacons'
 import { listFloors } from '~/db/floors'
 import { GRID_BOUNDS } from '#shared/grid-map'
 import { createFileDebugLog, type FileDebugLog } from '~/utils/location/debug/capacitorFileLog'
+import { makeCheckpoint, type Checkpoint, type MapSpot } from '~/utils/location/debug/checkpoints'
 import { DiagnosticsCollector, teeDebugLog } from '~/utils/location/debug/diagnostics'
 import { ALL_FIXES_ON, type LocationTuning } from '~/utils/location/tuning'
 import { clearOpenAreas, openAreaOutlines, type RoomRecord } from '~/utils/location/fusion/openAreas'
@@ -75,6 +76,7 @@ function loadTuning(): LocationTuning {
 }
 const tuning = reactive(loadTuning())
 const diagnostics = new DiagnosticsCollector()
+const checkpoints = ref<Checkpoint[]>([]) // TEST BRANCH ONLY: spots the tester really stood at
 let debugLog: FileDebugLog | null = null
 let lastHeardAt = 0 // when we last had a position, or when scanning started
 let service: LocationService | null = null
@@ -219,6 +221,22 @@ export function useNavigation() {
     try { localStorage.setItem(TUNING_KEY, JSON.stringify(tuning)) } catch {}
   }
 
+  /**
+   * TEST BRANCH ONLY: records where the tester really is. `arrival` is the dot and time when they got there, so placing
+   * the checkpoint afterwards doesn't give the dot time to catch up. The log's ble.readings between arrivedAt and
+   * placedAt were heard standing on the spot: the fingerprint data.
+   */
+  function markCheckpoint(truth: MapSpot, arrival: { at: number, dot: MapPosition | null }) {
+    const checkpoint = makeCheckpoint(spnVenue, truth, arrival.dot, arrival.at, Date.now())
+    checkpoints.value.push(checkpoint)
+    debugLog?.log.log('checkpoint', { ...checkpoint, filter: diagnostics.data.filter, tuning: { ...tuning } })
+  }
+
+  function undoCheckpoint() {
+    const removed = checkpoints.value.pop()
+    if (removed) debugLog?.log.log('checkpoint.undo', { placedAt: removed.placedAt })
+  }
+
   function canRoute(start: MapPoint, destination: MapPoint) {
     return start.floor === destination.floor && ROUTABLE_FLOORS.includes(start.floor)
   }
@@ -246,7 +264,10 @@ export function useNavigation() {
     tuning: readonly(tuning), // TEST BRANCH ONLY
     setTuning, // TEST BRANCH ONLY
     getDiagnostics: () => diagnostics.data, // TEST BRANCH ONLY: the panel's numbers (not reactive)
-    resetDiagnostics: () => diagnostics.reset(), // TEST BRANCH ONLY
+    checkpoints: readonly(checkpoints), // TEST BRANCH ONLY
+    markCheckpoint, // TEST BRANCH ONLY
+    undoCheckpoint, // TEST BRANCH ONLY
+    resetDiagnostics: () => { diagnostics.reset(); checkpoints.value = []; debugLog?.log.log('checkpoint.reset') }, // TEST BRANCH ONLY
     startLocation,
     stopLocation,
     canRoute,

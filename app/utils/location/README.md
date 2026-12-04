@@ -248,6 +248,11 @@ written to the debug log as `tuning`). Simulated SPN1 level 1 (4 routes, 6 seeds
 all-on was less accurate (2.78 -> 3.37 m mean at 5 degrees), so compare them on recorded walks. `learnErrors` only
 works with StepKalman. `glide` and `stickyRoute` are map-only and aren't in these numbers.
 
+**Checkpoints.** On arriving at a known spot, stop and tap **Mark checkpoint** at once, drag the map until the marker
+is where you stand, and save. Stay still throughout: the error is the dot's when you tapped, and the log's
+`ble.readings` between `arrivedAt` and `placedAt` become fingerprint data for that spot (wait 5-10 s before saving).
+The panel shows how many were under 4 m. Saving to a file needs a debug-log build. **Reset counts** clears them.
+
 ## Floor detection with the barometer
 
 Near stairs, beacons from the floor above or below can win the BLE floor vote, so the floor used to flip back and

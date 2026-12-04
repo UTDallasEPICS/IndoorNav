@@ -18,6 +18,8 @@
 //   out         fused position the app was shown, and which filter produced it
 //   ble.fit     beacons each BLE fix used and ignored, and the phone's offset
 //   tuning      which test fixes are on (tuning.ts)
+//   checkpoint  where the tester really stood (map fractions), the dot when they arrived and its error;
+//               checkpoint.undo / checkpoint.reset take back the last / every one so far
 //   fusion.*    fusion decisions (seeding, dropping the step filter)
 //   pf.*        particle filter internals (step spread, wall crossings, gate, resampling, relocalizing, wall snap)
 //   kf.*        StepKalman internals (gate, relocalizing)

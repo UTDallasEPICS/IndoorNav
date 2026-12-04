@@ -1,6 +1,11 @@
 <template>
   <!-- TEST BRANCH: live location numbers, and a switch for each accuracy fix. Shown by the button on the map. -->
   <section class="panel" aria-label="Location diagnostics">
+    <div class="buttons first">
+      <button type="button" class="mark" @click="$emit('mark')">Mark checkpoint</button>
+      <button type="button" :disabled="!checkpoints.length" @click="undoCheckpoint">Undo</button>
+    </div>
+    <p v-if="!debugLogFile" class="note">Not recording: checkpoints show here but aren't saved.</p>
     <dl>
       <template v-for="[label, value] in rows" :key="label">
         <dt>{{ label }}</dt>
@@ -27,9 +32,12 @@
 
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { summarizeCheckpoints } from '~/utils/location/debug/checkpoints'
 import { ALL_FIXES_OFF, ALL_FIXES_ON } from '~/utils/location/tuning'
 
-const { getDiagnostics, resetDiagnostics: resetCounts, tuning, setTuning, stepFilterKind, setStepFilterKind, locationStatus, motionStatus, debugLogFile } = useNavigation()
+defineEmits(['mark']) // the map handles placing it
+
+const { checkpoints, undoCheckpoint, getDiagnostics, resetDiagnostics: resetCounts, tuning, setTuning, stepFilterKind, setStepFilterKind, locationStatus, motionStatus, debugLogFile } = useNavigation()
 
 const FIXES = [
   ['slideCap', 'Limit correction speed'],
@@ -63,7 +71,11 @@ const signed = (v, digits, unit) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${
 const rows = computed(() => {
   const s = d.value
   const hallwayLive = s.hallwayAt != null && now.value - s.hallwayAt < 2000
+  const c = summarizeCheckpoints(checkpoints.value)
+  const last = checkpoints.value.at(-1)
   return [
+    ['Checkpoints', !c.count ? 'none' : `${c.within4} of ${c.count} under 4 m · avg ${num(c.meanM, 1, ' m')} · worst ${num(c.worstM, 1, ' m')}`],
+    ...(last ? [['Last one', last.errorM != null ? num(last.errorM, 1, ' m off') : last.dot ? 'wrong floor' : 'no dot']] : []),
     ['BLE / motion', `${locationStatus.value} / ${motionStatus.value}`],
     ['Filter', `${s.filter ?? '–'} · ±${num(s.accuracyM, 1, ' m')}`],
     ['Last BLE', s.bleAt == null ? '–' : `${num((now.value - s.bleAt) / 1000, 1, ' s')} ago · ±${num(s.bleAccuracyM, 1, ' m')}`],
@@ -134,6 +146,24 @@ label {
   display: flex;
   gap: 6px;
   margin-top: 8px;
+}
+
+.buttons.first {
+  margin: 0 0 8px;
+}
+
+.buttons .mark {
+  flex: 1;
+  font-weight: 600;
+}
+
+.buttons button:disabled {
+  opacity: 0.4;
+}
+
+.note {
+  margin: 0 0 8px;
+  color: var(--color-text-muted);
 }
 
 .buttons button {

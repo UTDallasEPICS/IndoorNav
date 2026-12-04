@@ -199,7 +199,7 @@
       <button type="button" class="debug-readout panel-toggle" :aria-expanded="showDiagnostics" @click="showDiagnostics = !showDiagnostics">
         {{ showDiagnostics ? 'Hide diagnostics' : 'Diagnostics' }}
       </button>
-      <DiagnosticsPanel v-if="showDiagnostics" />
+      <DiagnosticsPanel v-if="showDiagnostics && step !== 'pick'" @mark="startMarking" />
       <!-- Barometer readout for testing floor changes. Remove before release. -->
       <div v-if="SHOW_BAROMETER_DEBUG" class="debug-readout">
         <template v-if="barometerReading?.pressureHpa">
@@ -253,15 +253,18 @@
 
       <template v-if="step === 'pick'"> <!-- <template> groups elements without adding an extra <div> -->
         <div class="sheet-header">
-          <h2>Set Your Location</h2>
+          <h2>{{ marking ? 'Mark Checkpoint' : 'Set Your Location' }}</h2>
         </div>
         <p class="sheet-hint">
           <template v-if="pickedBecauseLost">We can't find you right now. </template>
-          Move the map so the marker is where you are.
+          {{ marking ? 'Stand still. Move the map so the marker is exactly where you are.' : 'Move the map so the marker is where you are.' }}
           <button class="link-button" type="button" @click="cancelPicking">Cancel</button>
         </p>
 
-        <button class="primary-button" type="button" :disabled="!ready" @click="confirmLocation">
+        <button v-if="marking" class="primary-button" type="button" :disabled="!ready || !marking.moved" @click="confirmCheckpoint">
+          {{ marking.moved ? 'Save Checkpoint' : 'Move the map first' }}
+        </button>
+        <button v-else class="primary-button" type="button" :disabled="!ready" @click="confirmLocation">
           Confirm Location
         </button>
       </template>
@@ -352,7 +355,7 @@ import { resolveLegend, legendRows } from '~/utils/legend'
 import { buildDirections, enclosingRoom, locateOnRoute, instructionAt, OFF_ROUTE_M, NOW_M } from '~/utils/directions'
 
 // Core module (composables/useNavigation.ts): live location from the location module, and A* routes on the device
-const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion } = useNavigation()
+const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion, markCheckpoint } = useNavigation()
 // TEST BRANCH ONLY: the diagnostics panel, remembered between visits
 const showDiagnostics = ref(localStorage.getItem('test.showDiagnostics') === '1')
 watch(showDiagnostics, on => localStorage.setItem('test.showDiagnostics', on ? '1' : '0'))
@@ -608,10 +611,27 @@ async function startPicking() { // 📍 button
   stopAnimation()
   following.value = false
   step.value = 'pick'
+  marking.value = null
   pickedBecauseLost.value = false
 
   await nextTick() // wait for the shorter pick sheet to render (Vue updates the page in batches)
   showPoint(userLocation.value ?? startPoint.value) // bring the current location under the centred marker
+}
+
+// TEST BRANCH ONLY: "Mark checkpoint" in the diagnostics panel. Uses the pick step, but records the spot instead of
+// moving you there. `moved`: the map opens centred on the dot, so saving it untouched would always read 0 m off.
+const marking = ref(null) // { at, dot, moved } from when the button was tapped; null = not marking
+async function startMarking() {
+  const fix = locationFix.value
+  const arrival = { at: Date.now(), dot: fix && { ...fix }, moved: false } // before anything else: the dot as you arrived
+  startPicking() // clears marking
+  marking.value = arrival
+}
+
+async function confirmCheckpoint() {
+  stopAnimation()
+  markCheckpoint({ ...visibleCenter(), floor: mapFloor.value }, marking.value)
+  await leavePicking()
 }
 
 async function confirmLocation() { // "Confirm Location" button
@@ -629,6 +649,7 @@ async function cancelPicking() { // "Cancel" link, or the 📍 button again
 
 async function leavePicking() {
   step.value = 'destination'
+  marking.value = null
   following.value = true
   await nextTick() // wait for the taller destination sheet to render
   if (userLocation.value) showPoint(userLocation.value) // glide so the dot sits in the middle of the new visible area
@@ -822,6 +843,7 @@ function onPointerMove(event) { // finger or mouse moved: pan, or pinch-zoom wit
     tapStart = null
   }
 
+  if (marking.value && !tapStart) marking.value.moved = true // a drag, not a tap
   if (pointers.size === 1) {
     offsetX.value += current.x - previous.x
     offsetY.value += current.y - previous.y
