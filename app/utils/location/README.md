@@ -231,6 +231,23 @@ Simulator, 4 A* routes on SPN1 level 1 with the surveyed APs (`sim/spnWalk.ts`),
 
 Cost: ~3× the CPU of StepKalman (about 0.1 s per minute of walking in Node), fine on a phone.
 
+## Test branch: switchable accuracy fixes
+
+`tuning.ts` lists them; the map's **Diagnostics** button shows live numbers and a switch for each (remembered, and
+written to the debug log as `tuning`). Simulated SPN1 level 1 (4 routes, 6 seeds, 4 dB shadowing), StepKalman:
+
+| | All off | All on |
+| --- | --- | --- |
+| Mean / p90 error, compass 5 degrees off | 2.84 / 4.88 m | 2.54 / 5.63 m |
+| Mean / p90 error, compass 20 degrees off | 5.87 / 9.44 m | 3.41 / 7.31 m |
+| Wall crossings per walk (5 / 20 degrees) | 83 / 100 | 37 / 43 |
+| Dot moves over 1 m per walk (5 / 20 degrees) | 0.0 / 0.0 | 0.4 / 0.5 |
+| Jitter per second (5 / 20 degrees) | 0.98 / 1.03 m | 1.14 / 1.17 m |
+
+`bleOutliers` cost ~0.2 m here: the simulator has no blocked beacons, which is what it's for. With the particle filter
+all-on was less accurate (2.78 -> 3.37 m mean at 5 degrees), so compare them on recorded walks. `learnErrors` only
+works with StepKalman. `glide` and `stickyRoute` are map-only and aren't in these numbers.
+
 ## Floor detection with the barometer
 
 Near stairs, beacons from the floor above or below can win the BLE floor vote, so the floor used to flip back and

@@ -3,11 +3,13 @@
 // Everything stays on the phone (C02).
 
 import { Capacitor } from '@capacitor/core'
-import { readonly, ref } from 'vue'
+import { reactive, readonly, ref } from 'vue'
 import { listBeacons } from '~/db/beacons'
 import { listFloors } from '~/db/floors'
 import { GRID_BOUNDS } from '#shared/grid-map'
 import { createFileDebugLog, type FileDebugLog } from '~/utils/location/debug/capacitorFileLog'
+import { DiagnosticsCollector, teeDebugLog } from '~/utils/location/debug/diagnostics'
+import { ALL_FIXES_ON, type LocationTuning } from '~/utils/location/tuning'
 import { clearOpenAreas, openAreaOutlines, type RoomRecord } from '~/utils/location/fusion/openAreas'
 import { createDeviceLocationService, requestMotionPermission, spnVenue, withFloorGrids, withStoredBeacons, withStoredFloors, type BarometerReading, type LocationService, type MapPosition, type ProviderStatus } from '~/utils/location/LocationService'
 import { loadRouteGrid, routeBetween } from '~/utils/route-between'
@@ -60,6 +62,19 @@ function loadStepFilterKind(): StepFilterKind {
   return 'kalman'
 }
 const stepFilterKind = ref<StepFilterKind>(loadStepFilterKind())
+// TEST BRANCH ONLY: which accuracy fixes are on (the engine reads this object live), and the panel's numbers
+const TUNING_KEY = 'test.locationTuning'
+function loadTuning(): LocationTuning {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TUNING_KEY) ?? '{}')
+    const known = Object.keys(ALL_FIXES_ON).filter(k => typeof saved?.[k] === 'boolean').map(k => [k, saved[k]])
+    return { ...ALL_FIXES_ON, ...Object.fromEntries(known) }
+  } catch {
+    return { ...ALL_FIXES_ON }
+  }
+}
+const tuning = reactive(loadTuning())
+const diagnostics = new DiagnosticsCollector()
 let debugLog: FileDebugLog | null = null
 let lastHeardAt = 0 // when we last had a position, or when scanning started
 let service: LocationService | null = null
@@ -87,7 +102,10 @@ export function useNavigation() {
     }
 
     // GPS is off: it was removed from the map page and doesn't help inside SPN1
-    const created = createDeviceLocationService({ gps: false, fusion: { stepFilterKind: stepFilterKind.value }, ...(debugLog && { debugLog: debugLog.log }) })
+    diagnostics.reset()
+    const log = debugLog ? teeDebugLog(diagnostics, debugLog.log) : diagnostics
+    log.log('tuning', { ...tuning })
+    const created = createDeviceLocationService({ gps: false, ble: { tuning }, fusion: { stepFilterKind: stepFilterKind.value, tuning }, debugLog: log })
     service = created
     created.onStatus(status => {
       if (status.provider === 'pdr') {
@@ -194,6 +212,13 @@ export function useNavigation() {
     users = holders
   }
 
+  /** TEST BRANCH ONLY: turns accuracy fixes on or off, straight away; remembered for next time */
+  function setTuning(changes: Partial<LocationTuning>) {
+    Object.assign(tuning, changes)
+    debugLog?.log.log('tuning', { ...tuning }) // so a recorded walk shows what was on when
+    try { localStorage.setItem(TUNING_KEY, JSON.stringify(tuning)) } catch {}
+  }
+
   function canRoute(start: MapPoint, destination: MapPoint) {
     return start.floor === destination.floor && ROUTABLE_FLOORS.includes(start.floor)
   }
@@ -218,6 +243,10 @@ export function useNavigation() {
     retryMotion,
     stepFilterKind: readonly(stepFilterKind), // TEST BRANCH ONLY
     setStepFilterKind, // TEST BRANCH ONLY
+    tuning: readonly(tuning), // TEST BRANCH ONLY
+    setTuning, // TEST BRANCH ONLY
+    getDiagnostics: () => diagnostics.data, // TEST BRANCH ONLY: the panel's numbers (not reactive)
+    resetDiagnostics: () => diagnostics.reset(), // TEST BRANCH ONLY
     startLocation,
     stopLocation,
     canRoute,

@@ -42,6 +42,10 @@ export interface LocationFix {
   covariance?: { ee: number, en: number, nn: number }
   /** Compass bearing in degrees clockwise from true north, if known */
   headingDeg?: number
+  /** When the readings behind this fix were taken, on average (ms): BLE fixes average the last few seconds */
+  measuredAt?: number
+  /** Goes up each time the shown dot was moved rather than slid, so the map can fade it */
+  jumpId?: number
   /** Milliseconds since the Unix epoch */
   timestamp: number
   source: FixSource
@@ -59,6 +63,8 @@ export interface MapPosition {
   accuracyM: number
   /** Direction of travel from sensor fusion, in degrees clockwise from the map's up; absent when unknown */
   headingDeg?: number
+  /** Changes when the dot was moved rather than slid (see LocationFix.jumpId) */
+  jumpId?: number
   /** Milliseconds since the Unix epoch */
   timestamp: number
 }

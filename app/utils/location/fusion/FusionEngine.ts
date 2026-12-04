@@ -11,6 +11,9 @@
 //     out of walls; elsewhere it's StepKalman.
 
 import { NO_DEBUG_LOG, type DebugLog } from '../debug/debugLog'
+import { ALL_FIXES_ON, type LocationTuning } from '../tuning'
+import { DEFAULT_DISPLAY_TRACK, DisplayTrack, type DisplayUpdate } from './displayTrack'
+import { angleDiff, hallwayAxis, turnToAxis } from './hallway'
 import { Emitter } from '../emitter'
 import { enuToWgs84 } from '../geo/wgs84'
 import { indexVenue, type VenueIndex } from '../venue'
@@ -19,9 +22,16 @@ import { DEFAULT_INDOOR_OUTDOOR, IndoorOutdoorDetector, type IndoorOutdoorOption
 import { ConstantVelocityKalman, DEFAULT_KALMAN, type KalmanOptions } from './kalman'
 import { DEFAULT_PARTICLE_FILTER, ParticleFilter, type ParticleFilterOptions } from './particleFilter'
 import { DEFAULT_STEP_KALMAN, StepKalman, type StepFilter, type StepKalmanOptions } from './stepKalman'
-import { createWalkableMap } from './walkableMap'
+import { createWalkableMap, type WalkableMap } from './walkableMap'
+
+/** Steps kept for carrying BLE fixes forward (ms): longer than the BLE window */
+const RECENT_STEPS_MS = 6000
+/** A compass farther than this from the hallway isn't following it (degrees) */
+const HALLWAY_HINT_DEG = 25
 
 export interface FusionOptions {
+  /** Which test fixes are on; read on every input */
+  tuning: LocationTuning
   kalman: KalmanOptions
   /** The filter used while motion sensors run */
   stepKalman: StepKalmanOptions
@@ -53,6 +63,7 @@ export interface FusionOptions {
 }
 
 export const DEFAULT_FUSION: FusionOptions = {
+  tuning: ALL_FIXES_ON,
   kalman: DEFAULT_KALMAN,
   stepKalman: DEFAULT_STEP_KALMAN,
   particleFilter: DEFAULT_PARTICLE_FILTER,
@@ -77,10 +88,10 @@ export class FusionEngine {
   private lastAbsoluteFixTime: number | null = null
   /** Whether the current BLE/GPS gap has outlasted maxDeadReckoningMs (logged once per gap) */
   private deadReckoningExpired = false
-  /** Where the dot is shown minus where the step filter puts it (m): a correction still being slid to */
-  private blend = { e: 0, n: 0 }
-  /** Last step filter position shown, to see how far a correction moves it. Null when there's nothing to slide from. */
-  private lastShown: { e: number, n: number, floorId: string | null, timestamp: number } | null = null
+  private display: DisplayTrack
+  private walls: WalkableMap
+  /** Recent steps as the filter took them, to carry a BLE fix forward from when its packets arrived */
+  private recentSteps: Array<{ timestamp: number, e: number, n: number, headingDeg: number | null }> = []
   private detector: IndoorOutdoorDetector
   private fixes = new Emitter<LocationFix>()
   private events = new Emitter<LocationEvent>()
@@ -94,6 +105,8 @@ export class FusionEngine {
     this.index = indexVenue(venue)
     this.filter = new ConstantVelocityKalman(this.options.kalman)
     const walls = createWalkableMap(venue)
+    this.walls = walls
+    this.display = new DisplayTrack(walls, { ...DEFAULT_DISPLAY_TRACK, blendMs: this.options.correctionBlendMs })
     const anyGrid = [...this.index.floors.keys()].some((id) => walls.hasFloor(id))
     const kind = this.options.stepFilterKind
     this.stepFilterKind = kind === 'particle' || (kind === 'auto' && anyGrid) ? 'particle' : 'kalman'
@@ -144,7 +157,7 @@ export class FusionEngine {
     }
     this.lastAbsoluteFixTime = fix.timestamp
     // After the dot was hidden there's nothing on screen to slide from
-    if (this.deadReckoningExpired) this.lastShown = null
+    if (this.deadReckoningExpired) this.display.reset()
     this.deadReckoningExpired = false
     if (this.motionLive(fix.timestamp)) {
       const cv = this.filter.state()!
@@ -153,21 +166,69 @@ export class FusionEngine {
         this.stepFilter.seed(cv.e, cv.n, cv.accuracyM, fix.timestamp)
       } else {
         this.stepFilter.setMoving(this.motion!.isMoving)
-        this.stepFilter.update(fix.enu.e, fix.enu.n, fix.accuracyM, fix.timestamp, fix.covariance)
+        const walked = this.walkedSince(fix)
+        this.stepFilter.update(fix.enu.e + walked.e, fix.enu.n + walked.n, fix.accuracyM, fix.timestamp, fix.covariance)
       }
     } else {
       if (this.stepFilter.state()) this.debug.log('fusion.motionTimeout', { timestamp: fix.timestamp, lastMotion: this.motion?.timestamp ?? null })
       this.stepFilter.reset()
     }
-    this.emitFix(fix.timestamp, fix.headingDeg, true)
+    this.emitFix(fix.timestamp, fix.headingDeg, 'correction')
   }
 
   /** One PDR step: moves the estimate along the step's heading. Ignored until an absolute fix has placed us. */
   ingestStep(step: PdrStep) {
     this.motion = { timestamp: step.timestamp, isMoving: true, headingDeg: step.headingDeg ?? this.motion?.headingDeg ?? null, headingAccuracyDeg: step.headingAccuracyDeg }
     if (!this.stepFilter.state()) return
-    this.stepFilter.step(step.lengthM, step.headingDeg, step.headingAccuracyDeg, step.timestamp)
-    if (this.deadReckoning(step.timestamp)) this.emitFix(step.timestamp)
+    this.stepFilter.setLearnErrors?.(this.options.tuning.learnErrors)
+    const headingDeg = this.hintedHeading(step)
+    // The step's own move, without the drift and random walk of the time since the last input
+    this.stepFilter.predict(step.timestamp)
+    const before = this.stepFilter.state()!
+    this.stepFilter.step(step.lengthM, headingDeg, step.headingAccuracyDeg, step.timestamp)
+    const after = this.stepFilter.state()!
+    this.recentSteps.push({ timestamp: step.timestamp, e: after.e - before.e, n: after.n - before.n, headingDeg: step.headingDeg })
+    this.recentSteps = this.recentSteps.filter((r) => step.timestamp - r.timestamp < RECENT_STEPS_MS)
+    if (this.deadReckoning(step.timestamp)) this.emitFix(step.timestamp, undefined, 'step')
+  }
+
+  /** How far the steps moved us since the fix's packets arrived, on average */
+  private walkedSince(fix: LocationFix) {
+    let e = 0, n = 0
+    if (this.options.tuning.bleDelay && fix.measuredAt !== undefined) {
+      for (const r of this.recentSteps) {
+        if (r.timestamp <= fix.measuredAt || r.timestamp > fix.timestamp) continue
+        e += r.e
+        n += r.n
+      }
+    }
+    return { e, n }
+  }
+
+  /**
+   * Walking straight along a hallway, the compass should match it. A compass a little off is corrected: through the
+   * filter's learned error, or by turning the step halfway when the filter doesn't learn.
+   */
+  private hintedHeading(step: PdrStep): number | null {
+    const heading = step.headingDeg
+    if (heading === null || !this.options.tuning.hallwayHint) return heading
+    const last = this.recentSteps.slice(-3)
+    const straight = last.length === 3 && last.every((r) =>
+      r.headingDeg !== null && step.timestamp - r.timestamp < 3500 && Math.abs(angleDiff(heading, r.headingDeg)) < 15)
+    if (!straight) return heading
+    const at = this.stepFilter.state()!
+    const axis = hallwayAxis(this.walls, this.floorId, at.e, at.n)
+    if (axis === null) return heading
+    const learns = this.options.tuning.learnErrors && this.stepFilter.observeHeadingError !== undefined
+    const bias = learns ? this.stepFilter.learned!().headingBiasDeg : 0
+    const turn = turnToAxis(heading + bias, axis)
+    const used = Math.abs(turn) <= HALLWAY_HINT_DEG
+    this.debug.log('fusion.hallway', { timestamp: step.timestamp, axisDeg: axis, turnDeg: turn, used })
+    if (!used) return heading
+    if (!learns) return (heading + turn / 2 + 360) % 360
+    // Loose on purpose: steps along one hallway aren't independent looks at the compass
+    this.stepFilter.observeHeadingError!(bias + turn, 25)
+    return heading
   }
 
   /** The motion sensors' state. Re-emits the position so the heading arrow follows the compass between fixes. */
@@ -197,33 +258,27 @@ export class FusionEngine {
     return false
   }
 
-  /**
-   * Shrinks the correction still to be shown and, when this position comes from a BLE/GPS fix, adds the move that fix
-   * made to it, so the dot itself doesn't jump. A new floor, a hidden dot or another filter starts clean.
-   */
-  private updateBlend(state: { e: number, n: number } | null, timestamp: number, isCorrection: boolean) {
-    const last = this.lastShown
-    const blendMs = this.options.correctionBlendMs
-    if (!state || !last || blendMs <= 0 || this.stepFilterKind !== 'kalman' || last.floorId !== this.floorId) {
-      this.blend = { e: 0, n: 0 }
-    } else {
-      const keep = Math.exp(-Math.max(timestamp - last.timestamp, 0) / blendMs)
-      this.blend = { e: this.blend.e * keep, n: this.blend.n * keep }
-      if (isCorrection) {
-        this.blend.e -= state.e - last.e
-        this.blend.n -= state.n - last.n
-      }
+  /** Where to draw the dot for the step filter's position (the constant-velocity filter is drawn as it is) */
+  private shownAt(state: { e: number, n: number } | null, filtered: { e: number, n: number }, timestamp: number, kind: DisplayUpdate['kind']) {
+    const tuning = this.options.tuning
+    // Sliding the particle filter's dot is only safe when it stays out of walls on the way
+    if (!state || (this.stepFilterKind !== 'kalman' && !tuning.wallAware)) {
+      this.display.reset()
+      return { e: filtered.e, n: filtered.n }
     }
-    this.lastShown = state && { e: state.e, n: state.n, floorId: this.floorId, timestamp }
+    return this.display.update({
+      estimate: state, floorId: this.floorId, timestamp, kind,
+      moving: this.motion!.isMoving, capped: tuning.slideCap, wallAware: tuning.wallAware
+    })
   }
 
-  private emitFix(timestamp: number, providerHeadingDeg?: number, isCorrection = false) {
+  private emitFix(timestamp: number, providerHeadingDeg?: number, kind: DisplayUpdate['kind'] = 'tick') {
     if (this.isIndoor === null) return
     const live = this.motionLive(timestamp)
     const stepState = live ? this.stepFilter.state() : null
     const filtered = stepState || this.filter.state()
     if (!filtered) return
-    this.updateBlend(stepState, timestamp, isCorrection)
+    const shown = this.shownAt(stepState, filtered, timestamp, kind)
     const speed = Math.hypot(filtered.ve, filtered.vn)
     const headingDeg = live && this.motion!.headingDeg !== null
       ? this.motion!.headingDeg
@@ -233,7 +288,7 @@ export class FusionEngine {
 
     // Indoors the height is the floor's; outdoors height isn't tracked, so use the campus origin (u = 0)
     const u = this.floorId ? this.index.floors.get(this.floorId)?.floor.transform.floorZ ?? 0 : 0
-    const enu = { e: filtered.e + this.blend.e, n: filtered.n + this.blend.n, u }
+    const enu = { e: shown.e, n: shown.n, u }
     this.debug.log('out', {
       timestamp,
       filter: stepState ? this.stepFilterKind : 'cv',
@@ -244,6 +299,8 @@ export class FusionEngine {
       shownN: enu.n,
       floorId: this.floorId,
       accuracyM: filtered.accuracyM,
+      jumpId: this.display.jumps,
+      ...this.stepFilter.learned?.(),
       headingDeg: headingDeg ?? null
     })
     this.fixes.emit({
@@ -254,6 +311,7 @@ export class FusionEngine {
       accuracyM: filtered.accuracyM,
       ...(headingDeg !== undefined && { headingDeg }),
       timestamp,
+      jumpId: this.display.jumps,
       source: 'fused',
       isIndoor: this.isIndoor
     })
@@ -265,8 +323,8 @@ export class FusionEngine {
     this.motion = null
     this.lastAbsoluteFixTime = null
     this.deadReckoningExpired = false
-    this.blend = { e: 0, n: 0 }
-    this.lastShown = null
+    this.display.reset()
+    this.recentSteps = []
     this.detector.reset()
     this.isIndoor = null
     this.buildingId = null

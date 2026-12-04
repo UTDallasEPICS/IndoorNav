@@ -9,6 +9,7 @@ import type { LocationEvent, LocationFix, ProviderStatus, VenueConfig } from '..
 import type { LocationProvider } from '../LocationProvider'
 import { ApRssiBank, DEFAULT_AP_RSSI, type ApRssiOptions } from './apRssi'
 import { estimators, type BeaconObservation, type EstimatorName } from './estimators'
+import { ALL_FIXES_ON, type LocationTuning } from '../../tuning'
 import { voteFloorWithShare, type FloorVote } from './floorVote'
 import { rssiToDistance } from './pathLoss'
 import type { BeaconAdvert, BleScanner } from './scanner'
@@ -27,6 +28,12 @@ export interface BleProviderOptions {
   defaultSigmaDb: number
   /** Extra scatter a phone sees on top of the survey's fit: other phones, hands, pockets, people (dB) */
   extraSigmaDb: number
+  /** With tuning.bleOutliers: the extra scatter used inside the fit instead, so outliers are capped tightly (dB)... */
+  fitExtraSigmaDb: number
+  /** ...and how much the finished error ellipse is widened (variance), so fusion still trusts each fix as little */
+  covarianceScale: number
+  /** Which test fixes are on; read on every fix */
+  tuning: LocationTuning
   deviceOffset: DeviceOffsetOptions
 }
 
@@ -53,6 +60,9 @@ export const DEFAULT_BLE_OPTIONS: BleProviderOptions = {
   rssi: DEFAULT_AP_RSSI,
   defaultSigmaDb: 4,
   extraSigmaDb: 8, // 3 let each fix move the dot too far: more and bigger jumps, worst where BLE is weak
+  fitExtraSigmaDb: 3,
+  covarianceScale: 3.2, // (4^2 + 8^2) / (4^2 + 3^2): as little trust per fix as extraSigmaDb 8 gave
+  tuning: ALL_FIXES_ON,
   deviceOffset: { enabled: true, timeConstantMs: 20000, minBeacons: 5, maxDb: 10 }
 }
 
@@ -152,6 +162,8 @@ export class BleProvider implements LocationProvider {
     if (!floorId || !floorInfo) return null
 
     // Only beacons on the chosen floor are used for the 2D position
+    const tightFit = this.options.tuning.bleOutliers
+    const extraSigmaDb = tightFit ? this.options.fitExtraSigmaDb : this.options.extraSigmaDb
     const phoneU = floorInfo.floor.transform.floorZ + this.options.phoneHeightM
     const observations: BeaconObservation[] = readings
       .filter((r) => r.beacon.floorId === floorId)
@@ -167,7 +179,7 @@ export class BleProvider implements LocationProvider {
           txPower: r.beacon.txPower,
           pathLossExponent: r.beacon.pathLossExponent,
           dzM: dz,
-          sigmaDb: Math.hypot(r.beacon.rssiSigmaDb ?? this.options.defaultSigmaDb, this.options.extraSigmaDb),
+          sigmaDb: Math.hypot(r.beacon.rssiSigmaDb ?? this.options.defaultSigmaDb, extraSigmaDb),
           positionSigmaM: r.beacon.positionSigmaM ?? 0
         }
       })
@@ -178,16 +190,19 @@ export class BleProvider implements LocationProvider {
       return null
     }
     this.trackDeviceOffset(estimate, now)
+    this.debug.log('ble.fit', { timestamp: now, heard: observations.length, used: estimate.used ?? observations.length, ignored: estimate.ignored ?? 0, meanResidualDb: estimate.meanResidualDb ?? null, deviceOffsetDb: this.deviceOffsetDb })
 
     // Fixes a second apart share most of the RSSI window, so they aren't independent looks at the position.
     // Widening each one by the overlap keeps the fusion filter from counting the same packets several times.
-    const overlap = Math.max(1, this.options.rssi.windowMs / this.options.updateIntervalMs)
+    const overlap = Math.max(1, this.options.rssi.windowMs / this.options.updateIntervalMs) * (tightFit ? this.options.covarianceScale : 1)
     const covariance = estimate.covariance && {
       ee: estimate.covariance.ee * overlap,
       en: estimate.covariance.en * overlap,
       nn: estimate.covariance.nn * overlap
     }
     const accuracyM = covariance ? Math.max(estimate.accuracyM, Math.sqrt(covariance.ee + covariance.nn)) : estimate.accuracyM
+    const onFloor = readings.filter((r) => r.beacon.floorId === floorId)
+    const measuredAt = onFloor.reduce((sum, r) => sum + (r.meanTime - now), 0) / onFloor.length + now
     const enu = { e: estimate.e, n: estimate.n, u: floorInfo.floor.transform.floorZ }
     return {
       enu,
@@ -197,6 +212,7 @@ export class BleProvider implements LocationProvider {
       accuracyM,
       ...(covariance && { covariance }),
       timestamp: now,
+      measuredAt,
       source: 'ble',
       isIndoor: true
     }

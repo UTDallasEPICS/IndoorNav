@@ -8,6 +8,7 @@ import { GpsProvider } from '../providers/gps/GpsProvider'
 import { MockGpsSource } from '../providers/gps/gpsSource'
 import { createWalkableMap } from '../fusion/walkableMap'
 import { DEFAULT_SIM, errorReport, generateAdverts, runSimulation, truthAt } from './simulator'
+import { ALL_FIXES_OFF } from '../tuning'
 import { spnLevel1, spnRouteWalk } from './spnWalk'
 
 describe('simulator building blocks', () => {
@@ -119,7 +120,7 @@ describe('end-to-end simulated walk', () => {
       const path = spnRouteWalk(from, to)
       for (const seed of [1, 2]) {
         for (const kind of ['kalman', 'particle'] as const) {
-          const result = await runSimulation({ venue, path, sim: { seed, shadowingDb: 4 }, pdr: true, fusion: { stepFilterKind: kind, particleFilter: { seed } } })
+          const result = await runSimulation({ venue, path, sim: { seed, shadowingDb: 4 }, pdr: true, fusion: { stepFilterKind: kind, particleFilter: { seed }, tuning: ALL_FIXES_OFF } })
           const fixes = result.fused.filter((f) => f.floorId === 'spn1-l1')
           stats[kind].error += result.report.meanM
           for (let i = 1; i < fixes.length; i++) if (!walls.canWalk('spn1-l1', fixes[i - 1]!.enu, fixes[i]!.enu)) stats[kind].crossings++
