@@ -4,6 +4,7 @@
 import { GRID_BOUNDS } from '#shared/grid-map'
 import { connectorsBetween, FLOOR_CONNECTORS, type FloorConnector } from './floor-connectors'
 import { routeBetween } from './route-between'
+import type { Turn } from './turn-detection'
 
 type MapPoint = { x: number, y: number } // fractions (0–1) of the floor plan, like the rooms' x/y
 export type FloorPoint = MapPoint & { floor: number }
@@ -12,6 +13,7 @@ export type FloorPoint = MapPoint & { floor: number }
 export interface RouteLeg {
   floor: number
   points: MapPoint[] // start to end of this leg
+  turns: Turn[] // the turns along `points` (turn.index points into it), for the directions
   next?: { connector: FloorConnector, toFloor: number }
 }
 
@@ -35,7 +37,7 @@ const FLOOR_CHANGE_COST_M: Record<FloorConnector['kind'], number> = { stairs: 10
  */
 export async function planRoute(start: FloorPoint, destination: FloorPoint, options: RouteOptions = {}): Promise<RouteLeg[]> {
   if (start.floor === destination.floor) {
-    return [{ floor: start.floor, points: await routeBetween(start, destination, start.floor) }]
+    return [{ floor: start.floor, ...await routeBetween(start, destination, start.floor) }]
   }
 
   const { avoidStairs = false, avoidElevators = false, connectors = FLOOR_CONNECTORS } = options
@@ -64,13 +66,13 @@ export async function planRoute(start: FloorPoint, destination: FloorPoint, opti
     try {
       const before = await routeBetween(start, connector.ends[start.floor]!, start.floor)
       const after = await routeBetween(connector.ends[destination.floor]!, destination, destination.floor)
-      const cost = lengthM(before, start.floor) + lengthM(after, destination.floor) + FLOOR_CHANGE_COST_M[connector.kind]
+      const cost = lengthM(before.points, start.floor) + lengthM(after.points, destination.floor) + FLOOR_CHANGE_COST_M[connector.kind]
       if (!best || cost < best.cost) {
         best = {
           cost,
           legs: [
-            { floor: start.floor, points: before, next: { connector, toFloor: destination.floor } },
-            { floor: destination.floor, points: after }
+            { floor: start.floor, ...before, next: { connector, toFloor: destination.floor } },
+            { floor: destination.floor, ...after }
           ]
         }
       }

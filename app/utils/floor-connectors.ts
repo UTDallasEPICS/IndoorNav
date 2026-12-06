@@ -23,12 +23,14 @@ export interface FloorConnector {
 
 export const FLOOR_CONNECTORS: FloorConnector[] = [
   {
+    // By the elevator door, on the east side of the shaft (where the 1.1V1 / 2.1V1 labels used to be). The labels
+    // regenerated in fall26 sit in the middle of the car, which level 1's grid walls in, so they can't be routed to.
     id: 'elevator',
     kind: 'elevator',
     name: 'elevator',
     ends: {
-      1: { x: 0.44345, y: 0.24228, room: '1.1V1' },
-      2: { x: 0.44623, y: 0.2315, room: '2.1V1' }
+      1: { x: 0.44345, y: 0.24228 },
+      2: { x: 0.44623, y: 0.2315 }
     }
   },
   {

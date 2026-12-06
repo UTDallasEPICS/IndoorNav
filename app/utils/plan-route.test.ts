@@ -22,6 +22,7 @@ const near = (a: { x: number, y: number }, b: { x: number, y: number }) => Math.
 const connector = (id: string) => FLOOR_CONNECTORS.find(c => c.id === id)!
 
 const LOBBY = room(1, '1.1', 'LOBBY')
+const ELEVATOR_1: FloorPoint = { ...connector('elevator').ends[1]!, floor: 1 } // at the elevator door (its 1.1V1 label is walled in on the grid)
 
 describe('planRoute', () => {
   it('returns one leg for a route on a single floor', async () => {
@@ -43,6 +44,15 @@ describe('planRoute', () => {
     expect(near(legs[0]!.points.at(-1)!, via.ends[1]!)).toBe(true) // leaves level 1 at the connector...
     expect(near(legs[1]!.points[0]!, via.ends[2]!)).toBe(true) // ...and arrives on level 2 at its other end
     expect(near(legs[1]!.points.at(-1)!, destination)).toBe(true)
+  })
+
+  it('gives each leg its own turns, indexing into that leg\'s points (for the directions)', async () => {
+    const legs = await planRoute(LOBBY, room(2, '2.220'))
+    for (const leg of legs) {
+      expect(Array.isArray(leg.turns)).toBe(true)
+      for (const turn of leg.turns) expect(turn.index).toBeLessThan(leg.points.length)
+    }
+    expect(legs.some(leg => leg.turns.length > 0)).toBe(true) // lobby to the maker space isn't a straight line
   })
 
   it('works downstairs too', async () => {
@@ -73,7 +83,7 @@ describe('planRoute', () => {
   })
 
   it('leaves out elevators with avoidElevators', async () => {
-    const legs = await planRoute(room(1, '1.1V1'), room(2, '2.1V1'), { avoidElevators: true }) // elevator to elevator, but no elevators
+    const legs = await planRoute(ELEVATOR_1, room(2, '2.1V1'), { avoidElevators: true }) // elevator to elevator, but no elevators
     expect(legs[0]!.next!.connector.kind).toBe('stairs')
   })
 
@@ -135,7 +145,7 @@ describe('the atrium opening on level 2', () => {
 describe('choosing between stairs and elevator', () => {
   // Every sampled trip, both directions, under each setting: the answer obeys the setting
   const trips: [FloorPoint, FloorPoint][] = [
-    [LOBBY, room(2, '2.220')], [room(1, '1.2S1'), room(2, '2.106')], [room(1, '1.1V1'), room(2, '2.120E')], [room(1, '1.7S1'), room(2, '2.710')]
+    [LOBBY, room(2, '2.220')], [room(1, '1.2S1'), room(2, '2.106')], [ELEVATOR_1, room(2, '2.120E')], [room(1, '1.7S1'), room(2, '2.710')]
   ]
   it.each(trips.flatMap(([a, b]) => [[a, b], [b, a]]))('%o -> %o obeys the setting, and a limit never shortens the trip', async (from, to) => {
     const total = (legs: Awaited<ReturnType<typeof planRoute>>) => legs.reduce((sum, leg) => sum + lengthM(leg.points, leg.floor), 0) + (legs[0]!.next!.connector.kind === 'stairs' ? 10 : 25)
