@@ -188,11 +188,15 @@ While the accelerometer and compass run, `FusionEngine` switches from the consta
 - The heading arrow follows the compass (a few updates a second), not the velocity. Indoors the compass can be off
   by tens of degrees near steel; it's treated as a soft signal (`defaultHeadingAccuracyDeg`, 20°), and BLE pulls
   the track back when it drifts.
-- If motion permission is denied or the sensors go quiet for 2 s, fusion falls back to the BLE-only filter.
+- If the sensors are unavailable or go quiet for 2 s, fusion falls back to the BLE-only filter.
 
 PDR assumes the phone is held in front, roughly pointing the way you walk. A phone in a pocket still counts steps,
-but its compass heading is wrong; the gate + relocalize logic limits the damage. iOS asks for motion permission,
-which must happen during a tap: `useNavigation().startLocation()` calls `requestMotionPermission()` first thing.
+but its compass heading is wrong; the gate + relocalize logic limits the damage. The sensors are read natively
+(`providers/pdr/capacitorMotionSource.ts`: `@capgo/capacitor-accelerometer` and `@capawesome/capacitor-compass`), so
+nothing asks for permission and steps start with location. (Until 2026-12-07 they came from the WebView's motion
+events, whose iOS permission prompt only works during a tap; the map starts location when it opens, so step
+tracking was off at the start of almost every recorded walk.) The compass only reports changes of 1 degree or more,
+so the last heading is repeated every 0.5 s while it's steady.
 
 ## Keeping the dot out of walls (particle filter)
 

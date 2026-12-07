@@ -14,5 +14,11 @@ project(':capacitor-filesystem').projectDir = new File('../node_modules/@capacit
 include ':capacitor-geolocation'
 project(':capacitor-geolocation').projectDir = new File('../node_modules/@capacitor/geolocation/android')
 
+include ':capawesome-capacitor-compass'
+project(':capawesome-capacitor-compass').projectDir = new File('../node_modules/@capawesome/capacitor-compass/android')
+
+include ':capgo-capacitor-accelerometer'
+project(':capgo-capacitor-accelerometer').projectDir = new File('../node_modules/@capgo/capacitor-accelerometer/android')
+
 include ':capgo-capacitor-barometer'
 project(':capgo-capacitor-barometer').projectDir = new File('../node_modules/@capgo/capacitor-barometer/android')

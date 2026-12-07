@@ -1,74 +1,78 @@
-// Real accelerometer + compass on iOS/Android. Only this file touches the platform.
+// Real accelerometer + compass on iOS/Android, read natively. Only this file touches the platform.
 //
-// Acceleration comes from @capacitor/motion. Its 'orientation' event isn't referenced to north, so the compass
-// reads the WebView's absolute orientation events directly: iOS gives `webkitCompassHeading` (tilt-compensated,
-// magnetic north); Android gives `deviceorientationabsolute`, which we turn into a heading ourselves.
+// Both plugins read the sensors through the OS (iOS Core Motion / Core Location heading, Android SensorManager), not
+// the WebView's motion events, so nothing asks for permission: iOS doesn't need it for the raw accelerometer or the
+// compass heading, and Android never does. (The WebView's motion events need a permission prompt that iOS only
+// allows during a tap, so step tracking started off whenever the map opened by itself.)
+// - Acceleration: @capgo/capacitor-accelerometer, ~50 Hz, gravity included, in g on both platforms.
+// - Heading: @capawesome/capacitor-compass, degrees from magnetic north (tilt-compensated) with an accuracy.
+//   iOS: CLHeading (no location permission needed for magneticHeading). Android: the rotation-vector sensor.
 
 import type { PluginListenerHandle } from '@capacitor/core'
-import { Motion } from '@capacitor/motion'
-import { headingFromOrientation } from './heading'
+import { Capacitor } from '@capacitor/core'
+import { CapacitorAccelerometer } from '@capgo/capacitor-accelerometer'
+import { Compass } from '@capawesome/capacitor-compass'
 import type { AccelSample, CompassSample, MotionSource } from './motionSource'
 
-type IosOrientationEvent = DeviceOrientationEvent & { webkitCompassHeading?: number, webkitCompassAccuracy?: number }
-type PermissionRequester = { requestPermission?: () => Promise<'granted' | 'denied'> }
-
-let permission: Promise<boolean> | null = null
+const G = 9.80665
+/**
+ * The compass only reports a change of at least 1 degree, so a steady heading (walking straight) goes quiet and would
+ * look stale to the PDR provider (compassStaleMs). The last heading is repeated this often (ms) while it's quiet...
+ */
+const REPEAT_HEADING_MS = 500
+/** ...for at most this long after the compass last spoke (ms) */
+const REPEAT_HEADING_FOR_MS = 30_000
 
 /**
- * Asks for motion + orientation permission (iOS 13+; elsewhere it's always granted). iOS only shows the prompt
- * when this runs inside a user tap, so call it before the first `await` of the tap's handler. A yes is kept for
- * the launch; after a no (or a failed request) the next call asks again. iOS may answer no without showing the
- * prompt again until the app is relaunched.
+ * Kept for callers that ask before starting motion: the native sensors need no permission, so this is always yes on
+ * a phone. (Off the phone there's no native motion at all; starting then fails as unavailable.)
  */
 export function requestMotionPermission(): Promise<boolean> {
-  if (permission) return permission
-  // Both requests start synchronously, so both are still inside the tap
-  const requests = ([globalThis.DeviceMotionEvent, globalThis.DeviceOrientationEvent] as PermissionRequester[])
-    .map((api) => (typeof api?.requestPermission === 'function' ? api.requestPermission() : 'granted'))
-  permission = Promise.all(requests).then((answers) => {
-    const granted = answers.every((answer) => answer === 'granted')
-    if (!granted) permission = null // let a later tap ask again
-    return granted
-  }).catch(() => {
-    permission = null // e.g. not called from a tap: try again next time
-    return false
-  })
-  return permission
+  return Promise.resolve(true)
 }
 
 export class CapacitorMotionSource implements MotionSource {
-  private accel: PluginListenerHandle | null = null
-  private removeCompass: (() => void) | null = null
+  private handles: PluginListenerHandle[] = []
+  private repeat: ReturnType<typeof setInterval> | null = null
 
   async start(onAccel: (sample: AccelSample) => void, onCompass: (sample: CompassSample) => void) {
-    if (!(await requestMotionPermission())) throw new Error('Motion permission denied')
+    if (!Capacitor.isNativePlatform()) throw new Error('Motion sensors are only available in the iOS/Android app')
+    const { isAvailable } = await CapacitorAccelerometer.isAvailable()
+    if (!isAvailable) throw new Error('No accelerometer on this device')
 
-    this.accel = await Motion.addListener('accel', (event) => {
-      const a = event.accelerationIncludingGravity
-      if (a?.x == null || a.y == null || a.z == null) return
-      onAccel({ x: a.x, y: a.y, z: a.z, timestamp: Date.now() })
-    })
+    this.handles.push(await CapacitorAccelerometer.addListener('measurement', (m) => {
+      onAccel({ x: m.x * G, y: m.y * G, z: m.z * G, timestamp: Date.now() })
+    }))
+    await CapacitorAccelerometer.startMeasurementUpdates()
 
-    const onOrientation = (event: IosOrientationEvent) => {
-      const timestamp = Date.now()
-      if (typeof event.webkitCompassHeading === 'number' && event.webkitCompassHeading >= 0) {
-        const accuracy = event.webkitCompassAccuracy
-        onCompass({ headingDeg: event.webkitCompassHeading, accuracyDeg: accuracy != null && accuracy >= 0 ? accuracy : null, timestamp })
-        return
+    // A phone without a compass still counts steps (headings stay unknown)
+    try {
+      if ((await Compass.isAvailable()).available) {
+        let last: { headingDeg: number, accuracyDeg: number | null, at: number } | null = null
+        this.handles.push(await Compass.addListener('headingChange', (h) => {
+          if (!(h.magneticHeading >= 0)) return
+          const now = Date.now()
+          last = { headingDeg: h.magneticHeading, accuracyDeg: h.accuracy != null && h.accuracy >= 0 ? h.accuracy : null, at: now }
+          onCompass({ headingDeg: last.headingDeg, accuracyDeg: last.accuracyDeg, timestamp: now })
+        }))
+        this.repeat = setInterval(() => {
+          const now = Date.now()
+          if (last && now - last.at >= REPEAT_HEADING_MS && now - last.at <= REPEAT_HEADING_FOR_MS) {
+            onCompass({ headingDeg: last.headingDeg, accuracyDeg: last.accuracyDeg, timestamp: now })
+          }
+        }, REPEAT_HEADING_MS)
+        await Compass.startHeadingUpdates()
       }
-      if (!event.absolute || event.alpha == null || event.beta == null || event.gamma == null) return
-      const headingDeg = headingFromOrientation(event.alpha, event.beta, event.gamma)
-      if (headingDeg !== null) onCompass({ headingDeg, accuracyDeg: null, timestamp })
+    } catch (err) {
+      console.warn('Compass unavailable, steps will have no heading:', err)
     }
-    const type = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation'
-    window.addEventListener(type, onOrientation as EventListener)
-    this.removeCompass = () => window.removeEventListener(type, onOrientation as EventListener)
   }
 
   async stop() {
-    await this.accel?.remove()
-    this.accel = null
-    this.removeCompass?.()
-    this.removeCompass = null
+    if (this.repeat) clearInterval(this.repeat)
+    this.repeat = null
+    await Promise.allSettled([CapacitorAccelerometer.stopMeasurementUpdates(), Compass.stopHeadingUpdates()])
+    await Promise.allSettled(this.handles.map((h) => h.remove()))
+    this.handles = []
   }
 }
