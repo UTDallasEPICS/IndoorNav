@@ -8,7 +8,27 @@
 // - A BLE fix far outside the filter's uncertainty (multipath, a body in the way) is dropped. If several in a row
 //   are dropped, the filter assumes it's the one that's lost and restarts at their average.
 
-import type { PositionFilter } from './kalman'
+import { NO_DEBUG_LOG, type DebugLog } from '../debug/debugLog'
+
+/** East/north covariance (m^2) */
+export interface StepFilterCovariance {
+  ee: number
+  en: number
+  nn: number
+}
+
+/** A position filter driven by steps and corrected by absolute fixes: StepKalman, or ParticleFilter with walls. */
+export interface StepFilter {
+  seed(e: number, n: number, accuracyM: number, timestamp: number): void
+  setMoving(moving: boolean): void
+  /** The floor the user is on (for walls). Optional: StepKalman doesn't care. */
+  setFloor?(floorId: string | null): void
+  step(lengthM: number, headingDeg: number | null, headingAccuracyDeg: number, timestamp: number): void
+  update(e: number, n: number, accuracyM: number, timestamp: number, covariance?: StepFilterCovariance): void
+  predict(timestamp: number): void
+  state(): { e: number, n: number, ve: number, vn: number, accuracyM: number } | null
+  reset(): void
+}
 
 export interface StepKalmanOptions {
   /** Position random-walk noise between steps while walking (m^2/s): covers missed steps */
@@ -39,7 +59,7 @@ export const DEFAULT_STEP_KALMAN: StepKalmanOptions = {
 
 const RAD = Math.PI / 180
 
-export class StepKalman implements PositionFilter {
+export class StepKalman implements StepFilter {
   private e = 0
   private n = 0
   /** Covariance [[pee, pen], [pen, pnn]] */
@@ -50,7 +70,7 @@ export class StepKalman implements PositionFilter {
   private moving = false
   private rejected: Array<{ e: number, n: number, r: number }> = []
 
-  constructor(private options: StepKalmanOptions = DEFAULT_STEP_KALMAN) {}
+  constructor(private options: StepKalmanOptions = DEFAULT_STEP_KALMAN, private debug: DebugLog = NO_DEBUG_LOG) {}
 
   /** Starts at a known position with a 1-sigma horizontal accuracy */
   seed(e: number, n: number, accuracyM: number, timestamp: number) {
@@ -98,6 +118,7 @@ export class StepKalman implements PositionFilter {
     const ren = covariance ? covariance.en * scale : 0
     const rnn = covariance ? covariance.nn * scale : r
     if (this.lastTimestamp === null || timestamp - this.lastTimestamp > this.options.maxGapMs) {
+      this.debug.log('kf.reseed', { timestamp, reason: this.lastTimestamp === null ? 'not live' : 'gap', e, n, accuracyM })
       this.seed(e, n, accuracyM, timestamp)
       return
     }
@@ -110,6 +131,11 @@ export class StepKalman implements PositionFilter {
     const sen = this.pen + ren
     const det = see * snn - sen * sen
     const d2 = (snn * de * de - 2 * sen * de * dn + see * dn * dn) / det
+    this.debug.log('kf.update', {
+      timestamp, e, n, moving: this.moving, d2, gated: d2 > this.options.gateChi2,
+      ...(d2 > this.options.gateChi2 && { rejectedInRow: this.rejected.length + 1 }),
+      estE: this.e, estN: this.n, spreadM: Math.sqrt(this.pee + this.pnn)
+    })
     if (d2 > this.options.gateChi2) {
       this.rejected.push({ e, n, r: (ree + rnn) / 2 })
       if (this.rejected.length >= this.options.relocalizeAfter) this.relocalize()
@@ -171,6 +197,7 @@ export class StepKalman implements PositionFilter {
     this.n = n / w
     this.pee = this.pnn = this.rejected.length / w
     this.pen = 0
+    this.debug.log('kf.relocalize', { e: this.e, n: this.n, fixes: this.rejected.length, sigmaM: Math.sqrt(this.pee + this.pnn) })
     this.rejected = []
   }
 }
