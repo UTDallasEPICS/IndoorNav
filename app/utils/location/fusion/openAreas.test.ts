@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clearOpenAreas, openAreaOutlines, type RoomRecord } from './openAreas'
+import { clearOpenAreas, openAreaOutlines, wallOffOutside, type RoomRecord } from './openAreas'
 
 // 40 x 40 grid whose map 0–1 edges are the grid edges. A room from map (0.25, 0.25) to (0.75, 0.75) = cells 10..30,
 // walled on its outline, with desks inside; a desk outside the room too.
@@ -46,5 +46,27 @@ describe('openAreaOutlines', () => {
     ]
     expect(openAreaOutlines(rooms)).toEqual({ outlines: [room], missing: ['2.120'] })
     expect(openAreaOutlines(rooms, ['office']).outlines).toEqual([room])
+  })
+})
+
+describe('wallOffOutside', () => {
+  // A 12 x 12 room with a door gap, inside a 20 x 20 grid
+  const rows = 20, cols = 20
+  const walls = new Uint8Array(rows * cols)
+  for (let i = 4; i <= 15; i++) for (const [r, c] of [[4, i], [15, i], [i, 4], [i, 15]] as const) walls[r * cols + c] = 1
+  walls[15 * cols + 9] = 0; walls[15 * cols + 10] = 0 // door
+  const out = wallOffOutside({ rows, cols, walls }, 2)
+
+  it('walls off the open cells outside, and not the room (the door doesn\'t let the fill in)', () => {
+    expect(out.outsideIsWall).toBe(true)
+    expect(out.walls[0]).toBe(1)
+    expect(out.walls[18 * cols + 10]).toBe(1)
+    expect(out.walls[10 * cols + 10]).toBe(0)
+    expect(out.walls[15 * cols + 9]).toBe(0)
+  })
+
+  it('leaves the grid alone if the fill gets in anyway', () => {
+    const open = wallOffOutside({ rows, cols, walls }, 0, 0.5)
+    expect(open.walls).toBe(walls)
   })
 })

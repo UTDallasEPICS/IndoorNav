@@ -151,6 +151,8 @@ export interface FloorGrid {
   walls: Uint8Array
   /** The grid rows/columns (fractions allowed) where the map's 0–1 edges fall, as in GRID_BOUNDS (shared/grid-map.js) */
   bounds: { top: number, bottom: number, left: number, right: number }
+  /** True when the outside of the building is walled off (wallOffOutside), so beyond the grid counts as wall too */
+  outsideIsWall?: boolean
 }
 
 export interface Building {

@@ -103,16 +103,74 @@ function distanceToEdges(poly: ReadonlyArray<readonly [number, number]>, x: numb
 /**
  * The route grid as the location dot uses it: open-plan rooms (`names`) and the floor's floor-only areas (open
  * atrium floor, Floor.floorOnlyAreas) cleared of the furniture the grid draws there, keeping the walls along their
- * outlines. Routing keeps the full grid. Also returns the open-plan rooms without an outline (not cleared).
+ * outlines, and (unless `wallOutside` is false) the outside of the building walled off. Routing keeps the full grid. Also returns the open-plan rooms without an outline (not cleared).
  */
 export function locationWallGrid(
   grid: Pick<FloorGrid, 'rows' | 'cols' | 'walls'>,
   bounds: FloorGrid['bounds'],
   rooms: RoomRecord[],
   floorOnlyAreas: MapPolygon[] = [],
-  names: string[] = DEFAULT_OPEN_AREA_NAMES
+  names: string[] = DEFAULT_OPEN_AREA_NAMES,
+  wallOutside = true
 ) {
   const { outlines, missing } = openAreaOutlines(rooms, names)
   const areas = [...outlines, ...floorOnlyAreas]
-  return { grid: areas.length ? clearOpenAreas(grid, bounds, areas) : grid, missing }
+  const cleared = areas.length ? clearOpenAreas(grid, bounds, areas) : grid
+  return { grid: wallOutside ? wallOffOutside(cleared) : cleared, missing }
+}
+
+/**
+ * A copy of the grid with the open cells outside the building turned into walls, so the dot can't drift out of the
+ * building where few beacons reach (a walk of 2026-12-06 went 17 m off the north edge of level 1 that way). Outside
+ * = open cells reachable from the grid's border once every wall is thickened by `closeGapCells` (which closes the
+ * door openings, so the fill can't get in). If it still gets in (more than `maxOutsideShare` of the grid), the grid
+ * is returned unchanged.
+ */
+export function wallOffOutside<G extends Pick<FloorGrid, 'rows' | 'cols' | 'walls'>>(grid: G, closeGapCells = 3, maxOutsideShare = 0.8): G & { outsideIsWall?: boolean } {
+  const { rows, cols, walls } = grid
+  // Thicken the walls (box dilation: rows, then columns)
+  const across = new Uint8Array(rows * cols)
+  for (let r = 0; r < rows; r++) {
+    let count = 0
+    for (let c = 0; c < Math.min(cols, closeGapCells); c++) count += walls[r * cols + c]!
+    for (let c = 0; c < cols; c++) {
+      if (c + closeGapCells < cols) count += walls[r * cols + c + closeGapCells]!
+      if (c - closeGapCells - 1 >= 0) count -= walls[r * cols + c - closeGapCells - 1]!
+      across[r * cols + c] = count > 0 ? 1 : 0
+    }
+  }
+  const thick = new Uint8Array(rows * cols)
+  for (let c = 0; c < cols; c++) {
+    let count = 0
+    for (let r = 0; r < Math.min(rows, closeGapCells); r++) count += across[r * cols + c]!
+    for (let r = 0; r < rows; r++) {
+      if (r + closeGapCells < rows) count += across[(r + closeGapCells) * cols + c]!
+      if (r - closeGapCells - 1 >= 0) count -= across[(r - closeGapCells - 1) * cols + c]!
+      thick[r * cols + c] = count > 0 ? 1 : 0
+    }
+  }
+  // Flood the open cells from the border
+  const outside = new Uint8Array(rows * cols)
+  const queue: number[] = []
+  const visit = (i: number) => {
+    if (!thick[i] && !outside[i]) {
+      outside[i] = 1
+      queue.push(i)
+    }
+  }
+  for (let r = 0; r < rows; r++) { visit(r * cols); visit(r * cols + cols - 1) }
+  for (let c = 0; c < cols; c++) { visit(c); visit((rows - 1) * cols + c) }
+  for (let head = 0; head < queue.length; head++) {
+    const i = queue[head]!
+    const r = Math.floor(i / cols)
+    const c = i - r * cols
+    if (r > 0) visit(i - cols)
+    if (r < rows - 1) visit(i + cols)
+    if (c > 0) visit(i - 1)
+    if (c < cols - 1) visit(i + 1)
+  }
+  if (queue.length > maxOutsideShare * rows * cols) return grid
+  const out = walls.slice()
+  for (let i = 0; i < out.length; i++) if (outside[i]) out[i] = 1
+  return { ...grid, walls: out, outsideIsWall: true }
 }

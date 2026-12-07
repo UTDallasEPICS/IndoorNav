@@ -266,6 +266,12 @@ works with StepKalman. `glide` and `stickyRoute` are map-only and aren't in thes
   over (`fusion/disagreement.ts`). Same walk: a minute 13-15 m off now recovers within ~20 s; over all 33 recorded
   checkpoints the 90th percentile error drops from ~13 m to ~7.5 m.
 
+**Outside the building is a wall (2026-12-06).** The dot's grid walls off the open cells outside the building
+(`wallOffOutside` in `fusion/openAreas.ts`: flood fill from the grid's border with walls thickened by 3 cells, so it
+can't get in through doors), and beyond the grid counts as wall. On the walk of 2026-12-06 22:49 the dot drifted
+17 m north off level 1 where only 1-2 beacons were heard; replayed with this, 48 of 50 checkpoints are within 4 m
+(was 45 in the same replay), mean 2.2 -> 1.7 m.
+
 **Checkpoints.** On arriving at a known spot, stop and tap **Mark checkpoint** at once, drag the map until the marker
 is where you stand, and save. Stay still throughout: the error is the dot's when you tapped, and the log's
 `ble.readings` between `arrivedAt` and `placedAt` become fingerprint data for that spot (wait 5-10 s before saving).

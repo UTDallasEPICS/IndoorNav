@@ -19,6 +19,8 @@ interface FloorCells {
   toCell: (e: number, n: number) => { row: number, col: number }
   /** Grid cells per meter, for picking the sampling step along a walk */
   cellsPerM: number
+  /** Whether beyond the grid counts as wall: when the grid walls off the outside of the building (wallOffOutside) */
+  offGridIsWall: boolean
 }
 
 function floorCells(floor: Floor): FloorCells | null {
@@ -33,7 +35,8 @@ function floorCells(floor: Floor): FloorCells | null {
       const p = enuToPlan({ e, n }, t)
       return { row: top + (p.y / height) * (bottom - top), col: left + (p.x / width) * (right - left) }
     },
-    cellsPerM: ((right - left) / width) / t.scale
+    cellsPerM: ((right - left) / width) / t.scale,
+    offGridIsWall: grid.outsideIsWall === true
   }
 }
 
@@ -49,7 +52,9 @@ export function createWalkableMap(venue: VenueConfig): WalkableMap {
   const wallAt = (f: FloorCells, row: number, col: number) => {
     const r = Math.floor(row)
     const c = Math.floor(col)
-    if (r < 0 || c < 0 || r >= f.grid.rows || c >= f.grid.cols) return false
+    // Beyond the grid is outside the building (the grid has an empty border around it)
+    if (r < 0 || c < 0 || r >= f.grid.rows || c >= f.grid.cols) return f.offGridIsWall
+
     return f.grid.walls[r * f.grid.cols + c] === 1
   }
 

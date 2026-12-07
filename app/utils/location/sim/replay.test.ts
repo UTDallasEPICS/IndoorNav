@@ -41,7 +41,8 @@ async function seededVenue() {
     const rooms: RoomRecord[] = JSON.parse(readFileSync(`public/maps/spn-level${level}-rooms.json`, 'utf8'))
     const bounds = GRID_BOUNDS[level as 1 | 2]
     const floorOnly = spnVenue.buildings[0]!.floors.find((f) => f.level === level)?.floorOnlyAreas ?? []
-    const wall = locationWallGrid(grid, bounds, rooms, floorOnly).grid
+    // REPLAY_OUTSIDE=0: as before the outside of the building was walled off
+    const wall = locationWallGrid(grid, bounds, rooms, floorOnly, undefined, process.env.REPLAY_OUTSIDE !== '0').grid
     return [level, { grid: wall, bounds }]
   }))
   return withFloorGrids(venue, grids)
