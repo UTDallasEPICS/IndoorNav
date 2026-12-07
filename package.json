@@ -29,7 +29,7 @@
     "@capawesome/capacitor-compass": "0.1.2",
     "@capgo/capacitor-accelerometer": "8.0.59",
     "@capgo/capacitor-barometer": "8.0.23",
-    "@fontsource/iceberg": "5.3.1",
+    "@fontsource/iceberg": "5.3.0",
     "drizzle-orm": "^0.45.4",
     "nuxt": "^4.5.2",
     "vue": "^3.5.43",
