@@ -31,10 +31,8 @@ browsing, or messaging. The result is **4+**.
 - Privacy Policy URL: as above.
 
 Why "No" is accurate (C02): location, Bluetooth, motion, and barometer data are processed on the phone and never
-leave it. There are no accounts, analytics, or ads. The only network request is the title font from Google Fonts.
-That request carries no app data, but Google does see the phone's IP address, so the privacy policy discloses it. To
-remove the request (and make the app fully offline), bundle the Iceberg font with the app instead of loading it from
-Google.
+leave it. There are no accounts, analytics, or ads, and the app makes no network requests: maps, rooms, and fonts are
+bundled.
 
 ## Pricing and Availability
 
