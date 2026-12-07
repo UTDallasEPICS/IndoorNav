@@ -272,6 +272,12 @@ can't get in through doors), and beyond the grid counts as wall. On the walk of 
 17 m north off level 1 where only 1-2 beacons were heard; replayed with this, 48 of 50 checkpoints are within 4 m
 (was 45 in the same replay), mean 2.2 -> 1.7 m.
 
+**Hallway bias (2026-12-07, `hallwayBias`).** While walking, a BLE fix with a wall between it and the dot is moved to
+the nearest hallway spot (within 5 m) that the dot can walk to in a straight line, and the move is added to its
+uncertainty (`FusionEngine.biasedToHallway`, `nearestHallway` in `fusion/hallway.ts`). Replayed on the 5 walks with
+checkpoints (114 checkpoints, 2 seeds): within 4 m 96/114 either way, mean 2.5 vs 2.5 m, shown-dot wall crossings
+482-503 vs 510-609 without. Small and within run-to-run noise: check it on real walks.
+
 **Checkpoints.** On arriving at a known spot, stop and tap **Mark checkpoint** at once, drag the map until the marker
 is where you stand, and save. Stay still throughout: the error is the dot's when you tapped, and the log's
 `ble.readings` between `arrivedAt` and `placedAt` become fingerprint data for that spot (wait 5-10 s before saving).

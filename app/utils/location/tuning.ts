@@ -27,16 +27,18 @@ export interface LocationTuning {
   strictFloor: boolean
   /** When beacons keep disagreeing with the dot, loosen it so it catches up instead of jumping later */
   catchUp: boolean
+  /** While walking, a BLE fix on the other side of a wall from the dot is moved to the nearest hallway first */
+  hallwayBias: boolean
 }
 
 export const ALL_FIXES_ON: LocationTuning = {
   glide: true, stickyRoute: true, slideCap: true, bleOutliers: true,
   learnErrors: true, hallwayHint: true, bleDelay: true, wallAware: true,
-  floorLock: true, strictFloor: true, catchUp: true
+  floorLock: true, strictFloor: true, catchUp: true, hallwayBias: true
 }
 
 export const ALL_FIXES_OFF: LocationTuning = {
   glide: false, stickyRoute: false, slideCap: false, bleOutliers: false,
   learnErrors: false, hallwayHint: false, bleDelay: false, wallAware: false,
-  floorLock: false, strictFloor: false, catchUp: false
+  floorLock: false, strictFloor: false, catchUp: false, hallwayBias: false
 }

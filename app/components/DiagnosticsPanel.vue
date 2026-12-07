@@ -48,7 +48,8 @@ const FIXES = [
   ['wallAware', 'Keep dot out of walls'],
   ['floorLock', 'Atrium + 1.1A are level 1 only'],
   ['strictFloor', 'Floor changes need the barometer'],
-  ['catchUp', 'Catch up when beacons disagree']
+  ['catchUp', 'Catch up when beacons disagree'],
+  ['hallwayBias', 'Pull beacons behind walls to hallways']
 ]
 
 // A plain copy a few times a second: the numbers change far more often than anyone can read

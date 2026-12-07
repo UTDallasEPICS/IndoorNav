@@ -55,11 +55,12 @@ describe.skipIf(!wanted || !existsSync(LOGS))('replay recorded walks', () => {
     const files = readdirSync(LOGS).filter((f) => f.endsWith('.jsonl') && (wanted === 'all' || wanted!.split(',').includes(f))).sort()
     const off = (keys: Array<keyof LocationTuning>): LocationTuning => ({ ...ALL_FIXES_ON, ...Object.fromEntries(keys.map((k) => [k, false])) })
     const configs: Array<[string, LocationTuning]> = [
-      ['before (new fixes off)', off(['floorLock', 'strictFloor', 'catchUp'])],
+      ['before (new fixes off)', off(['floorLock', 'strictFloor', 'catchUp', 'hallwayBias'])],
       ['all on', ALL_FIXES_ON],
       ['no floorLock', off(['floorLock'])],
       ['no strictFloor', off(['strictFloor'])],
-      ['no catchUp', off(['catchUp'])]
+      ['no catchUp', off(['catchUp'])],
+      ['no hallwayBias', off(['hallwayBias'])]
     ]
     for (const file of files) {
       const records: LogRecord[] = readFileSync(`${LOGS}/${file}`, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
@@ -73,7 +74,7 @@ describe.skipIf(!wanted || !existsSync(LOGS))('replay recorded walks', () => {
         const mean = errs.length ? (errs.reduce((a, b) => a + b) / errs.length).toFixed(1) : '-'
         const floors = Object.entries(r.secondsOnFloor).map(([k, v]) => `L${k} ${v.toFixed(0)}s`).join(' ')
         lines.push(`  ${name.padEnd(24)} cps ${r.checkpoints.length} within4 ${within4} median ${median} mean ${mean} wrongFloor ${r.checkpoints.filter((c) => c.wrongFloor).length}`
-          + ` | floor changes ${r.floorChanges.length - 1} (${floors}) | jumps>2m ${r.jumps} | catchUps ${r.catchUps} locks ${r.floorLocks}`)
+          + ` | floor changes ${r.floorChanges.length - 1} (${floors}) | jumps>2m ${r.jumps} | catchUps ${r.catchUps} locks ${r.floorLocks} | wall crossings ${r.wallCrossings} hallway biases ${r.hallwayBiases}`)
       }
       if (process.env.REPLAY_DETAIL) {
         const rows = configs.map(([, tuning]) => replayLog(records, venue, tuning).checkpoints)

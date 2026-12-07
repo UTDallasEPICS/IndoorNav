@@ -9,6 +9,7 @@
 import { makeCheckpoint, type MapSpot } from '../debug/checkpoints'
 import { FusionEngine, type FusionOptions } from '../fusion/FusionEngine'
 import { toMapPosition } from '../mapPosition'
+import { createWalkableMap } from '../fusion/walkableMap'
 import { BarometerProvider } from '../providers/barometer/BarometerProvider'
 import { MockPressureSource } from '../providers/barometer/pressureSource'
 import { BleProvider } from '../providers/ble/BleProvider'
@@ -42,6 +43,9 @@ export interface ReplayResult {
   jumps: number
   catchUps: number
   floorLocks: number
+  /** Shown dot moves (one position to the next, same floor) that cross a wall of the dot's grid */
+  wallCrossings: number
+  hallwayBiases: number
 }
 
 export function replayLog(records: LogRecord[], venue: VenueConfig, tuning: LocationTuning, fusion: Partial<FusionOptions> = {}): ReplayResult {
@@ -50,11 +54,16 @@ export function replayLog(records: LogRecord[], venue: VenueConfig, tuning: Loca
   const index = indexVenue(venue)
   let catchUps = 0
   let floorLocks = 0
+  let hallwayBiases = 0
+  let wallCrossings = 0
+  const walls = createWalkableMap(venue)
+  let lastShown: { e: number, n: number, floorId: string | null } | null = null
   const debug = {
     enabled: true,
     log(kind: string) {
       if (kind === 'pf.catchUp' || kind === 'kf.catchUp') catchUps++
       if (kind === 'ble.floorLock') floorLocks++
+      if (kind === 'fusion.hallwayBias') hallwayBiases++
     }
   }
   const engine = new FusionEngine(venue, { stepFilterKind: 'particle', ...fusion, tuning }, debug)
@@ -70,6 +79,8 @@ export function replayLog(records: LogRecord[], venue: VenueConfig, tuning: Loca
   const secondsOnFloor: Record<string, number> = {}
   let jumps = 0
   engine.onFix((fix) => {
+    if (lastShown && lastShown.floorId === fix.floorId && !walls.canWalk(fix.floorId, lastShown, fix.enu)) wallCrossings++
+    lastShown = { e: fix.enu.e, n: fix.enu.n, floorId: fix.floorId }
     const p = toMapPosition(fix, index)
     if (latest) {
       const key = String(latest.floor)
@@ -133,6 +144,8 @@ export function replayLog(records: LogRecord[], venue: VenueConfig, tuning: Loca
     secondsOnFloor,
     jumps,
     catchUps,
-    floorLocks
+    floorLocks,
+    wallCrossings,
+    hallwayBiases
   }
 }

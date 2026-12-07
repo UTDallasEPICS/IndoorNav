@@ -13,7 +13,7 @@
 import { NO_DEBUG_LOG, type DebugLog } from '../debug/debugLog'
 import { ALL_FIXES_ON, type LocationTuning } from '../tuning'
 import { DEFAULT_DISPLAY_TRACK, DisplayTrack, type DisplayUpdate } from './displayTrack'
-import { angleDiff, hallwayAxis, turnToAxis } from './hallway'
+import { angleDiff, hallwayAxis, nearestHallway, turnToAxis } from './hallway'
 import { Emitter } from '../emitter'
 import { enuToWgs84 } from '../geo/wgs84'
 import { indexVenue, type VenueIndex } from '../venue'
@@ -27,6 +27,11 @@ import { createFloorOnlyAreas, type FloorOnlyAreas } from './floorOnlyAreas'
 
 /** Steps kept for carrying BLE fixes forward (ms): longer than the BLE window */
 const RECENT_STEPS_MS = 6000
+/**
+ * Hallway bias: how far from a fix to look for a hallway spot the dot can walk to (m). Replayed on the recorded walks,
+ * 5 m gave the fewest dot moves through walls with the same accuracy; also requiring the dot to be in a hallway didn't.
+ */
+const HALLWAY_BIAS_REACH_M = 5
 /** A compass farther than this from the hallway isn't following it (degrees) */
 const HALLWAY_HINT_DEG = 25
 
@@ -92,6 +97,8 @@ export class FusionEngine {
   private display: DisplayTrack
   private walls: WalkableMap
   private floorOnly: FloorOnlyAreas
+  /** Spots known to be hallway or not (nearestHallway) */
+  private hallwayCache = new Map<string, boolean>()
   /** Recent steps as the filter took them, to carry a BLE fix forward from when its packets arrived */
   private recentSteps: Array<{ timestamp: number, e: number, n: number, headingDeg: number | null }> = []
   private detector: IndoorOutdoorDetector
@@ -177,7 +184,13 @@ export class FusionEngine {
         this.stepFilter.setMoving(this.motion!.isMoving)
         this.stepFilter.setCatchUp?.(this.options.tuning.catchUp)
         const walked = this.walkedSince(fix)
-        this.stepFilter.update(fix.enu.e + walked.e, fix.enu.n + walked.n, fix.accuracyM, fix.timestamp, fix.covariance)
+        const at = this.biasedToHallway(fix.enu.e + walked.e, fix.enu.n + walked.n, fix.timestamp)
+        const covariance = at.extraVariance === 0 ? fix.covariance : {
+          ee: (fix.covariance?.ee ?? fix.accuracyM ** 2 / 2) + at.extraVariance,
+          en: fix.covariance?.en ?? 0,
+          nn: (fix.covariance?.nn ?? fix.accuracyM ** 2 / 2) + at.extraVariance
+        }
+        this.stepFilter.update(at.e, at.n, Math.sqrt(fix.accuracyM ** 2 + 2 * at.extraVariance), fix.timestamp, covariance)
       }
     } else {
       if (this.stepFilter.state()) this.debug.log('fusion.motionTimeout', { timestamp: fix.timestamp, lastMotion: this.motion?.timestamp ?? null })
@@ -200,6 +213,27 @@ export class FusionEngine {
     this.recentSteps.push({ timestamp: step.timestamp, e: after.e - before.e, n: after.n - before.n, headingDeg: step.headingDeg })
     this.recentSteps = this.recentSteps.filter((r) => step.timestamp - r.timestamp < RECENT_STEPS_MS)
     if (this.deadReckoning(step.timestamp)) this.emitFix(step.timestamp, undefined, 'step')
+  }
+
+  /**
+   * While walking, a BLE fix with a wall between it and the dot (as if the dot had to jump through the wall) is moved to
+   * the nearest hallway spot: people walk along hallways, and BLE pulled through a wall usually lands in the room
+   * beside one. The move is added to the fix's uncertainty. Unchanged when the way is clear, standing still, or no
+   * hallway is near.
+   */
+  private biasedToHallway(e: number, n: number, timestamp: number): { e: number, n: number, extraVariance: number } {
+    const unchanged = { e, n, extraVariance: 0 }
+    const floorId = this.floorId
+    if (!this.options.tuning.hallwayBias || !this.motion?.isMoving || !floorId || !this.walls.hasFloor(floorId)) return unchanged
+    const dot = this.stepFilter.state()
+    if (!dot || this.walls.canWalk(floorId, dot, { e, n })) return unchanged
+    // The spot must be walkable in a straight line from the dot, so the fix pulls the dot along the hallway it can
+    // reach instead of into the room beside it (or into another hallway)
+    const hall = nearestHallway(this.walls, floorId, e, n, this.hallwayCache, HALLWAY_BIAS_REACH_M, 0.5, (spot) => this.walls.canWalk(floorId, dot, spot))
+    if (!hall) return unchanged
+    const movedM = Math.hypot(hall.e - e, hall.n - n)
+    this.debug.log('fusion.hallwayBias', { timestamp, e, n, toE: hall.e, toN: hall.n, movedM })
+    return { e: hall.e, n: hall.n, extraVariance: movedM * movedM / 2 }
   }
 
   /** How far the steps moved us since the fix's packets arrived, on average */

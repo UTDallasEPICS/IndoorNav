@@ -50,3 +50,39 @@ export function turnToAxis(headingDeg: number, axisDeg: number): number {
   const d = angleDiff(axisDeg, headingDeg)
   return d > 90 ? d - 180 : d < -90 ? d + 180 : d
 }
+
+/**
+ * The hallway spot nearest to (e, n), at most `maxM` away, as a grid of points `stepM` apart (closest first), that
+ * `accept` allows, or null.
+ * Remembers which spots are hallway, per floor, so repeated searches are cheap.
+ */
+export function nearestHallway(
+  map: WalkableMap, floorId: string, e: number, n: number, cache: Map<string, boolean>, maxM = 6, stepM = 0.5,
+  accept: (spot: { e: number, n: number }) => boolean = () => true
+): { e: number, n: number } | null {
+  const candidates: Array<{ e: number, n: number, d: number }> = []
+  const k = Math.ceil(maxM / stepM)
+  // Snap the search grid to the world so cached spots are reused between fixes
+  const e0 = Math.round(e / stepM) * stepM
+  const n0 = Math.round(n / stepM) * stepM
+  for (let i = -k; i <= k; i++) {
+    for (let j = -k; j <= k; j++) {
+      const ce = e0 + i * stepM
+      const cn = n0 + j * stepM
+      const d = Math.hypot(ce - e, cn - n)
+      if (d <= maxM) candidates.push({ e: ce, n: cn, d })
+    }
+  }
+  candidates.sort((a, b) => a.d - b.d)
+  for (const c of candidates) {
+    if (!map.isOpen(floorId, c.e, c.n) || !accept(c)) continue
+    const key = `${floorId}:${c.e.toFixed(1)}:${c.n.toFixed(1)}`
+    let isHallway = cache.get(key)
+    if (isHallway === undefined) {
+      isHallway = hallwayAxis(map, floorId, c.e, c.n) !== null
+      cache.set(key, isHallway)
+    }
+    if (isHallway) return { e: c.e, n: c.n }
+  }
+  return null
+}
