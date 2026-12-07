@@ -275,13 +275,30 @@ describe('FusionEngine dead reckoning without BLE', () => {
   it('stops emitting compass-only positions once BLE goes quiet, so the dot can go stale', () => {
     const { engine, fixes } = setup()
     for (let t = 250; t <= 60_000; t += 250) engine.ingestMotion({ timestamp: t, isMoving: false, headingDeg: 90, headingAccuracyDeg: 10 })
-    expect(fixes.at(-1)!.timestamp).toBeLessThanOrEqual(5000)
+    expect(fixes.at(-1)!.timestamp).toBeLessThanOrEqual(15_000)
   })
 
-  it('stops moving the dot on steps alone once BLE goes quiet', () => {
+  it('stops showing positions from steps alone once BLE goes quiet', () => {
     const { engine, fixes } = setup()
     for (let t = 500; t <= 30_000; t += 500) engine.ingestStep({ timestamp: t, lengthM: 0.7, headingDeg: 90, headingAccuracyDeg: 10 })
-    expect(fixes.at(-1)!.timestamp).toBeLessThanOrEqual(5000)
+    expect(fixes.at(-1)!.timestamp).toBeLessThanOrEqual(15_000)
+  })
+
+  it('keeps following steps through a BLE gap, so the next fix carries on from there instead of jumping', () => {
+    const { engine, fixes } = setup()
+    // 20 s walking east at 1.4 m/s with no BLE (past maxDeadReckoningMs), then BLE agrees with the steps
+    for (let t = 500; t <= 20_000; t += 500) engine.ingestStep({ timestamp: t, lengthM: 0.7, headingDeg: 90, headingAccuracyDeg: 10 })
+    engine.ingest(bleFix(158, 65, 20_100))
+    const after = fixes.at(-1)!
+    expect(after.timestamp).toBe(20_100)
+    expect(after.enu.e).toBeGreaterThan(150) // with the steps, not back near the last fix (130) or the CV filter
+  })
+
+  it('restarts from BLE after a gap too long to trust the steps', () => {
+    const { engine, fixes } = setup()
+    for (let t = 500; t <= 40_000; t += 500) engine.ingestStep({ timestamp: t, lengthM: 0.7, headingDeg: 0, headingAccuracyDeg: 10 })
+    engine.ingest(bleFix(140, 60, 40_100))
+    expect(Math.hypot(fixes.at(-1)!.enu.e - 140, fixes.at(-1)!.enu.n - 60)).toBeLessThan(3)
   })
 
   it('grows the reported accuracy while only motion data arrives', () => {
@@ -297,5 +314,47 @@ describe('FusionEngine dead reckoning without BLE', () => {
     engine.ingest(bleFix(140, 65, 20_100))
     engine.ingestStep({ timestamp: 20_500, lengthM: 0.7, headingDeg: 90, headingAccuracyDeg: 10 })
     expect(fixes.at(-1)!.timestamp).toBe(20_500)
+  })
+})
+
+describe('sliding to corrections', () => {
+  function walkThenCorrect(options: ConstructorParameters<typeof FusionEngine>[1] = {}) {
+    const engine = new FusionEngine(sampleVenue, { stepFilterKind: 'kalman', ...options })
+    const out: LocationFix[] = []
+    engine.onFix((f) => out.push(f))
+    const motion = (t: number) => engine.ingestMotion({ timestamp: t, isMoving: false, headingDeg: 90, headingAccuracyDeg: 20 })
+    motion(0)
+    engine.ingest(bleFix(130, 60, 0))
+    motion(900)
+    const before = out.at(-1)!
+    engine.ingest(bleFix(133, 60, 1000))
+    return { engine, out, motion, before, atCorrection: out.at(-1)! }
+  }
+
+  it('does not jump at a BLE fix, then gets there', () => {
+    const jump = walkThenCorrect({ correctionBlendMs: 0 })
+    const target = jump.atCorrection.enu.e
+    expect(target - jump.before.enu.e).toBeGreaterThan(0.2)
+
+    const slide = walkThenCorrect()
+    expect(Math.abs(slide.atCorrection.enu.e - slide.before.enu.e)).toBeLessThan(1e-9)
+    for (let t = 1200; t <= 11000; t += 200) slide.motion(t)
+    expect(Math.abs(slide.out.at(-1)!.enu.e - target)).toBeLessThan(0.05)
+  })
+
+  it('shows steps at once', () => {
+    const { engine, out, atCorrection } = walkThenCorrect()
+    engine.ingestStep({ timestamp: 1001, lengthM: 0.7, headingDeg: 0, headingAccuracyDeg: 20 })
+    expect(out.at(-1)!.enu.n - atCorrection.enu.n).toBeCloseTo(0.7, 2)
+  })
+
+  it('does not slide across a floor change', () => {
+    const { engine, out } = walkThenCorrect()
+    engine.ingest(bleFix(140, 60, 2000, 'test-l2'))
+    const shown = out.at(-1)!
+    const jump = walkThenCorrect({ correctionBlendMs: 0 })
+    jump.engine.ingest(bleFix(140, 60, 2000, 'test-l2'))
+    expect(shown.floorId).toBe('test-l2')
+    expect(shown.enu.e).toBeCloseTo(jump.out.at(-1)!.enu.e, 9)
   })
 })

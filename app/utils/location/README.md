@@ -64,16 +64,23 @@ stored as **WGS84 lat/lon**, never in a survey's local frame. They come from bSL
   (`41021*e40000`). `indexVenue(...).resolveBeaconId` maps every scanned beam onto that row, so an AP's beams feed
   one RSSI filter and count once in trilateration. Don't import an ungrouped export: each beam would be placed as
   its own beacon a few meters from the AP.
+- **Static beacons:** an AP can also (or instead) send one fixed Eddystone-UID, configured in Mist. OIT's use the
+  same namespace with the AP's MAC as the instance (`d4dc092b8664`). They're surveyed and used like any other
+  beacon. On 2026-11-17 OIT turned vBLE off on 7 level 2 east wing APs and gave each a static beacon; the old vBLE
+  IDs stay in the data but are no longer heard. Ask OIT to keep vBLE on, and re-survey whenever APs are reconfigured.
+- **Ambiguous beacons** (the survey found two mirror-image positions) aren't used, unless `seed.ts` resolves them:
+  `resolutions: { <instance>: 'primary' | 'alternate' }` on the survey stores that solution as `manual`.
 - Each beacon's `txPower` / `pathLossExponent` are the survey's fitted values. Its mounting height is
   `floorZ + phoneHeightM + height_offset_m`, the beacon-to-phone height the survey's fit assumed.
 - **Adding a survey:** copy the export's `*_beacons_*.csv` and `*_floor_*.json` into `public/data/surveys/` as
   `<building>-level<N>-beacons-<stamp>.csv` / `-floor-<stamp>.json`, and append it to `surveys` in `seed.ts`
   (oldest first). Devices import it on next launch. A later survey overwrites a beacon's data, but a survey that
   couldn't place a beacon doesn't erase an earlier position. Each survey also hears APs on the floors above and
-  below; an AP in surveys of different floors stays on the floor whose survey heard it strongest (max RSSI). To replace a survey, swap it out of `surveys`: on next launch
-  the seed deletes surveys no longer listed and the beacons they last set (`removeStaleSurveys`).
+  below; an AP in surveys of different floors stays on the floor whose survey heard it strongest (max RSSI). To replace a survey, swap it out of
+  `surveys`: on next launch the seed reloads **every** floor's surveys (`seedSurveys`), because an AP heard on two floors
+  can only be placed by comparing both. Raise `SURVEY_LOAD_VERSION` to force a reload on every device.
 - **Check the export's georeference** before adding it. The level 1 exports (2026-10-21 through 2026-10-30) have it wrong (image-right
-  set to east; it's south), so `seed.ts` overrides it with `geo`, fitted from room labels matched between the
+  set to east; it's south), and so do the level 2 exports through 2026-11-17, so `seed.ts` overrides it with `geo`, fitted from room labels matched between the
   survey's floorplan image and the map SVG. Level 2's export also has a ~4% scale error, corrected with
   `geo.scale`. `beacons.test.ts` fails if surveyed beacons fall off the map.
 
@@ -98,7 +105,9 @@ CapacitorMotionSource ─ accel + compass ─► PdrProvider                  �
                                                                  2-of-3 vote, 3 s hysteresis)
                                           indoors: BLE drives position (GPS only if no beacons heard)
                                           outdoors: GPS drives position
-                                          motion sensors running: StepKalman (steps move, BLE corrects)
+                                          motion sensors running: ParticleFilter on floors with a route grid
+                                                                  (steps move, walls prune, BLE corrects),
+                                                                  StepKalman elsewhere
                                           otherwise:              ConstantVelocityKalman (accuracy-weighted)
                                           └─► LocationFix ('fused') + LocationEvents
                                                                        ▼
@@ -126,8 +135,9 @@ CapacitorMotionSource ─ accel + compass ─► PdrProvider                  �
 - Per beacon: `txPower` (RSSI at 1 m) and `pathLossExponent` come from the survey fit (see **Beacon data**).
   Re-survey to recalibrate; beacons without a fit use `DEFAULT_BEACON_REGISTRY_OPTIONS`.
 - `FusionEngine` options: Kalman `accelerationNoise`, indoor/outdoor `switchAfterMs`, `gpsGoodAccuracyM`,
-  `maxDeadReckoningMs` (5 s: how long steps/compass alone keep moving the dot after the last BLE fix; after that
-  nothing is emitted, so the map's 10 s stale check can clear the dot).
+  `maxDeadReckoningMs` (15 s: how long positions from steps/compass alone are shown after the last BLE fix; after
+  that nothing is emitted, so the map's 10 s stale check can clear the dot, but the filter keeps following steps so
+  the next fix doesn't make the dot jump) and `restartAfterGapMs` (30 s: after a longer gap, restart from BLE).
 - `StepKalman` (`fusion/stepKalman.ts`): `stationaryMeasurementScale` and `stationaryNoise` (how hard the dot holds
   still while you stand), `movingNoise`, `gateChi2` / `relocalizeAfter` (outlier rejection).
 - `PdrProvider` options: step `thresholdMs2` / `weinbergK`, `headingSmoothingMs`, `defaultHeadingAccuracyDeg`.
@@ -170,16 +180,112 @@ While the accelerometer and compass run, `FusionEngine` switches from the consta
 - **Standing still averages.** With no steps, BLE fixes are down-weighted (`stationaryMeasurementScale`) and the
   random walk is tiny, so the estimate becomes a running average of every fix since you stopped. In the simulator
   this takes standing jitter from ~2.4 m to ~0.2 m per second.
+- **Corrections slide in.** With StepKalman, the dot slides to each BLE correction (`correctionBlendMs`, 2 s time
+  constant, about 5 s for 90%) while steps still show at once. Off with the particle filter, where it could put the
+  dot in a wall.
 - **Outliers are dropped.** A BLE fix far outside the filter's uncertainty is ignored. If `relocalizeAfter` fixes
   in a row disagree, the filter assumes it's lost (missed steps, bad compass) and restarts at their average.
 - The heading arrow follows the compass (a few updates a second), not the velocity. Indoors the compass can be off
   by tens of degrees near steel; it's treated as a soft signal (`defaultHeadingAccuracyDeg`, 20°), and BLE pulls
   the track back when it drifts.
-- If motion permission is denied or the sensors go quiet for 2 s, fusion falls back to the BLE-only filter.
+- If the sensors are unavailable or go quiet for 2 s, fusion falls back to the BLE-only filter.
 
 PDR assumes the phone is held in front, roughly pointing the way you walk. A phone in a pocket still counts steps,
-but its compass heading is wrong; the gate + relocalize logic limits the damage. iOS asks for motion permission,
-which must happen during a tap: `useNavigation().startLocation()` calls `requestMotionPermission()` first thing.
+but its compass heading is wrong; the gate + relocalize logic limits the damage. The sensors are read natively
+(`providers/pdr/capacitorMotionSource.ts`: `@capgo/capacitor-accelerometer` and `@capawesome/capacitor-compass`), so
+nothing asks for permission and steps start with location. (Until 2026-12-07 they came from the WebView's motion
+events, whose iOS permission prompt only works during a tap; the map starts location when it opens, so step
+tracking was off at the start of almost every recorded walk.) The compass only reports changes of 1 degree or more,
+so the last heading is repeated every 0.5 s while it's steady.
+
+## Keeping the dot out of walls (particle filter)
+
+On a floor with a route grid (`Floor.walkGrid`, attached by `withFloorGrids`; `useNavigation` loads
+`public/data/SPN*.txt` with `GRID_BOUNDS`), `FusionEngine` uses `ParticleFilter` (`fusion/particleFilter.ts`)
+instead of `StepKalman`. Same inputs, same error model; it just also knows the walls (`fusion/walkableMap.ts`):
+
+- **800 guesses of where you are.** Each step moves every guess along the compass with its own heading and length
+  error. A guess whose step crosses a wall keeps 5% of its weight (`wallCrossWeight`), so the cloud stays on the
+  side of a wall your steps could reach. BLE fixes reweight the guesses by their error ellipse.
+- **The dot is the cloud's mean**, or the nearest open-floor guess if the mean lands in a wall.
+- **Not zero, on purpose.** If the grid is missing a door, the guesses that walk through it carry on, and BLE decides.
+  Fixes far from the cloud are dropped, and after 4 in a row the cloud restarts around them (e.g. it was walled
+  into the wrong room).
+- **Two details matter** (found by replaying the same inputs into both filters): random heading error shortens the
+  cloud's average step by `cos`, so steps are stretched by `exp(sigma^2 / 2)`, or the dot lags; and resampled copies
+  are nudged apart by 0.3 m (`resampleJitterM`), or walls shrink the cloud until it ignores BLE.
+- `FusionOptions.stepFilterKind` forces `'kalman'` or `'particle'`. Floors without a grid (and outdoors) use
+  StepKalman.
+- **Open-plan rooms are cleared** (`fusion/openAreas.ts`). The level 2 grid draws desks and cubicles as walls, which
+  chopped the cloud up: on a recorded level 2 walk (2026-11-17, replayed from its debug log) the dot jumped over 1 m
+  51 times and its mean landed in a wall 156 times. `useNavigation` clears the inside of every room named in
+  `OPEN_AREA_NAMES` (default `OPEN OFFICE`) using its CAD `outline`, keeping a 3-cell band along the outline (the
+  room's walls); corridors and other rooms keep every wall. Same walk: 31 jumps, 62 wall snaps. Routing still uses
+  the full grid. Level 2 open offices 2.120 and 2.203 have no outline in the rooms JSON, so they keep their
+  furniture until the CAD pipeline finds their outlines.
+
+Simulator, 4 A* routes on SPN1 level 1 with the surveyed APs (`sim/spnWalk.ts`), 8 seeds, after the first 15 s:
+
+| | StepKalman | ParticleFilter |
+| --- | --- | --- |
+| Mean error | 2.85 m | 2.68 m |
+| p90 error | 5.3 m | 5.8 m |
+| Jitter per second | 0.75 m | 0.95 m |
+| Times the dot crosses a wall, per ~70 s walk | 108 | 22 |
+| Fixes inside a wall | 21% | 0% |
+
+Cost: ~3× the CPU of StepKalman (about 0.1 s per minute of walking in Node), fine on a phone.
+
+## Test branch: switchable accuracy fixes
+
+`tuning.ts` lists them; the map's **Diagnostics** button shows live numbers and a switch for each (remembered, and
+written to the debug log as `tuning`). Simulated SPN1 level 1 (4 routes, 6 seeds, 4 dB shadowing), StepKalman:
+
+| | All off | All on |
+| --- | --- | --- |
+| Mean / p90 error, compass 5 degrees off | 2.84 / 4.88 m | 2.54 / 5.63 m |
+| Mean / p90 error, compass 20 degrees off | 5.87 / 9.44 m | 3.41 / 7.31 m |
+| Wall crossings per walk (5 / 20 degrees) | 83 / 100 | 37 / 43 |
+| Dot moves over 1 m per walk (5 / 20 degrees) | 0.0 / 0.0 | 0.4 / 0.5 |
+| Jitter per second (5 / 20 degrees) | 0.98 / 1.03 m | 1.14 / 1.17 m |
+
+`bleOutliers` cost ~0.2 m here: the simulator has no blocked beacons, which is what it's for. With the particle filter
+all-on was less accurate (2.78 -> 3.37 m mean at 5 degrees), so compare them on recorded walks. `learnErrors` only
+works with StepKalman. `glide` and `stickyRoute` are map-only and aren't in these numbers.
+
+**Floors and the atrium (2026-12-06).** Three more switches, replayed on the recorded walks
+(`REPLAY=all pnpm exec vitest run app/utils/location/sim/replay.test.ts --disableConsoleIntercept`, logs in
+`location-logs/`, never committed):
+
+- `floorLock`: SPN1 level 1 under level 2's two openings (the atrium part of 1.1 marked OPEN TO BELOW, and the 1.1A
+  lobby) is level 1 only (`Floor.floorOnlyAreas`, `fusion/floorOnlyAreas.ts`). A fused position at least 2 m inside
+  one puts BLE fixes on level 1 and re-anchors the barometer there. The dot's wall grid also treats these areas as
+  open floor (the route grid draws furniture there: ~15% of the atrium opening was walls), and the hallway hint is
+  off there.
+- `strictFloor`: beacons that the surveys heard within 6 dB as loudly from the other floor don't vote on the floor
+  (`beacons.floor_margin_db`, `floorVote.ts`), and after the first 2 minutes BLE alone can't move a floor the
+  barometer didn't climb to (`bleReanchorWindowMs`). The walk of 2026-12-06 18:18: 4 false floor changes and 2
+  wrong-floor checkpoints, now none.
+- `catchUp`: when the last 8 s of BLE fixes agree on an offset the filter can't explain, it loosens so the dot moves
+  over (`fusion/disagreement.ts`). Same walk: a minute 13-15 m off now recovers within ~20 s; over all 33 recorded
+  checkpoints the 90th percentile error drops from ~13 m to ~7.5 m.
+
+**Outside the building is a wall (2026-12-06).** The dot's grid walls off the open cells outside the building
+(`wallOffOutside` in `fusion/openAreas.ts`: flood fill from the grid's border with walls thickened by 3 cells, so it
+can't get in through doors), and beyond the grid counts as wall. On the walk of 2026-12-06 22:49 the dot drifted
+17 m north off level 1 where only 1-2 beacons were heard; replayed with this, 48 of 50 checkpoints are within 4 m
+(was 45 in the same replay), mean 2.2 -> 1.7 m.
+
+**Hallway bias (2026-12-07, `hallwayBias`).** While walking, a BLE fix with a wall between it and the dot is moved to
+the nearest hallway spot (within 5 m) that the dot can walk to in a straight line, and the move is added to its
+uncertainty (`FusionEngine.biasedToHallway`, `nearestHallway` in `fusion/hallway.ts`). Replayed on the 5 walks with
+checkpoints (114 checkpoints, 2 seeds): within 4 m 96/114 either way, mean 2.5 vs 2.5 m, shown-dot wall crossings
+482-503 vs 510-609 without. Small and within run-to-run noise: check it on real walks.
+
+**Checkpoints.** On arriving at a known spot, stop and tap **Mark checkpoint** at once, drag the map until the marker
+is where you stand, and save. Stay still throughout: the error is the dot's when you tapped, and the log's
+`ble.readings` between `arrivedAt` and `placedAt` become fingerprint data for that spot (wait 5-10 s before saving).
+The panel shows how many were under 4 m. Saving to a file needs a debug-log build. **Reset counts** clears them.
 
 ## Floor detection with the barometer
 
@@ -212,8 +318,8 @@ vote is in.
 3. Add its id to `ProviderId` in `types.ts` and pass it to `new LocationService({ providers: [...] })`
    (or to `createDeviceLocationService`).
 4. Decide how `FusionEngine.ingest` should use it. `'mist'` fixes are already treated like BLE.
-   Relative inputs (like PDR) go through their own methods (`ingestStep`, `ingestMotion`). A particle filter can replace the Kalman filter by implementing
-   `PositionFilter` (`EXTENSION POINT (particle filter)` in `fusion/kalman.ts`).
+   Relative inputs (like PDR) go through their own methods (`ingestStep`, `ingestMotion`), which drive a
+   `StepFilter` (`fusion/stepKalman.ts`: StepKalman, or ParticleFilter with walls).
 5. Add tests using the mock and, if relevant, extend `sim/` to generate its readings.
 
 ## Running the simulator
@@ -233,6 +339,39 @@ wall losses, and Gaussian noise), so it's **optimistic**. Real walls, bodies and
 Use it to catch regressions and compare settings, not to predict real accuracy. That needs walking tests
 in SPN1 (see the CSV/checkpoint success criterion in CLAUDE.md).
 
+## Debug log (recording a walk on a phone)
+
+To see why the dot misbehaves on a real walk, build with the debug log on. The app then records every sensor input
+and filter decision to a JSON-lines file **on the phone** (it's never uploaded; C02):
+
+```bash
+NUXT_PUBLIC_LOCATION_DEBUG_LOG=true pnpm cap:run:ios      # or cap:run:android / cap:ios
+```
+
+The flag is baked in when the web bundle is built (`runtimeConfig.public.locationDebugLog` in `nuxt.config.ts`),
+so run plain `pnpm cap:sync` again before any build you hand to other people. The map's Diagnostics button (live
+numbers, a switch per accuracy fix, checkpoint marking) works the same way: `NUXT_PUBLIC_LOCATION_DIAGNOSTICS=true`. While it records, the map shows
+"Logging location" and the file name at the top left. A new file starts each time location starts.
+
+What's in it (one JSON object per line, `{ at, kind, ... }`; full list in `debug/debugLog.ts`):
+
+- **Inputs, as the filters got them:** `fix` (BLE position, accuracy, error ellipse), `step` (length, heading,
+  heading accuracy), `motion` (moving, heading), `baro`, plus `ble.readings` (per-AP RSSI and floor vote each BLE
+  fix came from). Enough to replay a walk into the filters on a desktop.
+- **Decisions:** `fusion.*` (seeding, dropping the step filter), `pf.step` (heading stretch, cloud spread, wall
+  crossings, resampling), `pf.update` / `kf.update` (gate distance, gated or not), `pf.relocalize`, `pf.snap`
+  (dot moved off a wall).
+- **Output:** `out`, the position the map was given and which filter made it (`particle`, `kalman`, or `cv`).
+
+Getting the file off the phone (`location-logs/location-<time>.jsonl`):
+
+- **iOS:** Xcode → Window → Devices and Simulators → the app → ⋯ → Download Container, then
+  `AppData/Documents/location-logs/`. Or:
+  `xcrun devicectl device copy from --device <id> --domain-type appDataContainer --domain-identifier edu.utdallas.epics.indoornav --source Documents/location-logs --destination ./location-logs`
+- **Android:** `adb pull /sdcard/Android/data/edu.utdallas.epics.indoornav/files/location-logs`
+
+Logs hold your walk's positions: don't commit them or share them outside the team.
+
 ## Known limits / things to verify
 
 - **iOS BLE:** scanning only works in the foreground with the Eddystone service UUID filter. iOS hides
@@ -251,5 +390,6 @@ in SPN1 (see the CSV/checkpoint success criterion in CLAUDE.md).
 - **BLE fix model:** the strongest-beam reading, `rssiFit` and the device offset are only checked in the simulator,
   whose beam pattern (9 beams, 12 dB spread) is a guess. Check on a device that standing under a `good` AP reads
   about 5 dB under its `tx_power_dbm` (1.5 m below it, n ~2.7), and log the offset on an iPhone and an Android.
-- **Walls:** nothing yet stops the dot from crossing a wall. A particle filter on the route grid
-  (`EXTENSION POINT (particle filter)`) is the natural next step.
+- **Walls:** the particle filter is only checked in the simulator, on routes the same grid produced. The real grids
+  have gaps: on level 1 the interior is one connected area, but only 5 rooms connect to vestibule 1.001; level 2's
+  grid has furniture in rooms. Watch for the dot hanging at a doorway on a device.

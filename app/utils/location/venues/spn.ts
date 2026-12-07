@@ -30,12 +30,32 @@ const toControlPoint = ({ lat, lon, x, y }: typeof LEVEL1_CORNERS[number]): Cont
 
 export const SPN_LEVEL1_FIT = fitFloorTransform({ floorId: 'spn1-l1', floorZ: 0 }, LEVEL1_CORNERS.map(toControlPoint), SPN_ORIGIN)
 
+/**
+ * Level 1 areas with no level 2 above them, as level 1 map fractions: the outlines of level 2's two openings, drawn
+ * onto level 1 through both floors' georeferences.
+ * - Over the atrium (1.1 LOBBY): level 2 labels it OPEN TO BELOW. Only that part of 1.1 is here; the rest of 1.1
+ *   (the strip to the north, and its east side under 2.106 TEMOC CONFERENCE CENTER) has level 2 above it.
+ * - Over the 1.1A lobby on the west side (not connected to 1.1): an unlabeled closed outline on level 2, right over it.
+ * Traced from spn-level2.svg (flood fill inside the outline, simplified to ~0.25 m). Redo if either map is regenerated.
+ */
+export const SPN_LEVEL1_FLOOR_ONLY_AREAS: Array<Array<[number, number]>> = [
+  [ // 1.1 atrium
+    [0.4786, 0.6524], [0.4497, 0.5896], [0.4375, 0.5805], [0.4376, 0.478], [0.4452, 0.482], [0.4476, 0.4768],
+    [0.4424, 0.4652], [0.4672, 0.4111], [0.4723, 0.4221], [0.4749, 0.4171], [0.473, 0.3987], [0.52, 0.4003],
+    [0.5241, 0.4269], [0.553, 0.4898], [0.5456, 0.506]
+  ],
+  [ // 1.1A lobby
+    [0.0973, 0.8388], [0.0636, 0.765], [0.0986, 0.6884], [0.1324, 0.762]
+  ]
+]
+
 const level1: Floor = {
   id: 'spn1-l1',
   name: 'Level 1',
   level: 1,
   transform: SPN_LEVEL1_FIT.transform,
-  plan: { width: 1, height: PLAN_HEIGHT }
+  plan: { width: 1, height: PLAN_HEIGHT },
+  floorOnlyAreas: SPN_LEVEL1_FLOOR_ONLY_AREAS
 }
 
 /** Level 2 map SVG height / width (viewBox 1000000 x 399778); plan units are level 2 map widths */

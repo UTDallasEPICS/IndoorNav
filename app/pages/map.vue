@@ -193,13 +193,28 @@
       </div>
     </div>
 
-    <!-- Barometer readout for testing floor changes (SHOW_BAROMETER_DEBUG). Remove before release. -->
-    <div v-if="SHOW_BAROMETER_DEBUG" class="baro-debug" aria-hidden="true">
-      <template v-if="barometerReading?.pressureHpa">
-        <div>{{ barometerReading.pressureHpa.toFixed(2) }} hPa · {{ formatHeight(barometerReading.heightM) }} · {{ formatSpeed(barometerReading.verticalSpeedMps) }}</div>
-        <div>Baro floor {{ barometerReading.floorLevel ?? '–' }} · BLE {{ barometerReading.voteLevel ?? '–' }}<template v-if="barometerReading.voteShare != null"> ({{ Math.round(barometerReading.voteShare * 100) }}%)</template></div>
+    <!-- Test readouts (top left): barometer (SHOW_BAROMETER_DEBUG) and the location debug log, when a build has it on -->
+    <div class="debug-readouts">
+      <!-- Testers only (NUXT_PUBLIC_LOCATION_DIAGNOSTICS): location numbers and a switch per accuracy fix -->
+      <template v-if="DIAGNOSTICS">
+        <button type="button" class="debug-readout panel-toggle" :aria-expanded="showDiagnostics" @click="showDiagnostics = !showDiagnostics">
+          {{ showDiagnostics ? 'Hide diagnostics' : 'Diagnostics' }}
+        </button>
+        <DiagnosticsPanel v-if="showDiagnostics && step !== 'pick'" @mark="startMarking" />
       </template>
-      <div v-else>Barometer: {{ barometerStatus }}<template v-if="barometerMessage"> – {{ barometerMessage }}</template></div>
+      <!-- Barometer readout for testing floor changes. Remove before release. -->
+      <div v-if="SHOW_BAROMETER_DEBUG" class="debug-readout">
+        <template v-if="barometerReading?.pressureHpa">
+          <div>{{ barometerReading.pressureHpa.toFixed(2) }} hPa · {{ formatHeight(barometerReading.heightM) }} · {{ formatSpeed(barometerReading.verticalSpeedMps) }}</div>
+          <div>Baro floor {{ barometerReading.floorLevel ?? '–' }} · BLE {{ barometerReading.voteLevel ?? '–' }}<template v-if="barometerReading.voteShare != null"> ({{ Math.round(barometerReading.voteShare * 100) }}%)</template></div>
+        </template>
+        <div v-else>Barometer: {{ barometerStatus }}<template v-if="barometerMessage"> – {{ barometerMessage }}</template></div>
+      </div>
+      <!-- Location debug log (NUXT_PUBLIC_LOCATION_DEBUG_LOG): shows it's recording, and to which file -->
+      <div v-if="debugLogFile" class="debug-readout">
+        <div><span class="rec-dot" />Logging location</div>
+        <div class="debug-file">{{ debugLogFile.split('/').pop() }}</div>
+      </div>
     </div>
 
     <!-- Bottom sheet: searches the destination, or sets your location by hand -->
@@ -240,15 +255,18 @@
 
       <template v-if="step === 'pick'"> <!-- <template> groups elements without adding an extra <div> -->
         <div class="sheet-header">
-          <h2>Set Your Location</h2>
+          <h2>{{ marking ? 'Mark Checkpoint' : 'Set Your Location' }}</h2>
         </div>
         <p class="sheet-hint">
           <template v-if="pickedBecauseLost">We can't find you right now. </template>
-          Move the map so the marker is where you are.
+          {{ marking ? 'Stand still. Move the map so the marker is exactly where you are.' : 'Move the map so the marker is where you are.' }}
           <button class="link-button" type="button" @click="cancelPicking">Cancel</button>
         </p>
 
-        <button class="primary-button" type="button" :disabled="!ready" @click="confirmLocation">
+        <button v-if="marking" class="primary-button" type="button" :disabled="!ready || !marking.moved" @click="confirmCheckpoint">
+          {{ marking.moved ? 'Save Checkpoint' : 'Move the map first' }}
+        </button>
+        <button v-else class="primary-button" type="button" :disabled="!ready" @click="confirmLocation">
           Confirm Location
         </button>
       </template>
@@ -276,6 +294,16 @@
           </template>
           <template v-else-if="locationFix">Starting from your current location.</template>
           <template v-else>Finding your location… or set it with the 📍 button.</template>
+        </p>
+        <!-- Live location without steps + compass: the dot still works but jumps around, so say why and how to fix it -->
+        <p v-if="!manualLocation && motionStatus === 'permission-denied'" class="sheet-hint motion-warning" role="status">
+          <template v-if="motionRetryFailed">
+            Motion access is still off. Close and reopen the app, then tap Allow when asked.
+          </template>
+          <template v-else>
+            Motion access is off, so your dot may jump around.
+            <button class="link-button" type="button" @click="retryMotion">Allow motion</button>
+          </template>
         </p>
 
         <form class="destination-form" @submit.prevent="findRoute"> <!-- .prevent stops the browser reloading the page on submit -->
@@ -329,7 +357,12 @@ import { resolveLegend, legendRows } from '~/utils/legend'
 import { buildDirections, enclosingRoom, locateOnRoute, instructionAt, OFF_ROUTE_M, NOW_M } from '~/utils/directions'
 
 // Core module (composables/useNavigation.ts): live location from the location module, and A* routes on the device
-const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading } = useNavigation()
+const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion, markCheckpoint } = useNavigation()
+// TEST BRANCH ONLY: the diagnostics panel, remembered between visits
+// Whether this build shows the Diagnostics button (nuxt.config.ts: runtimeConfig.public.locationDiagnostics)
+const DIAGNOSTICS = ['true', '1', true].includes(useRuntimeConfig().public.locationDiagnostics)
+const showDiagnostics = ref(localStorage.getItem('test.showDiagnostics') === '1')
+watch(showDiagnostics, on => localStorage.setItem('test.showDiagnostics', on ? '1' : '0'))
 
 // Barometer readout (top left) for testing floor changes on a phone: pressure, height above level 1, vertical
 // speed, and the barometer's floor next to the BLE vote's. Set to false (or delete the readout) before release.
@@ -582,10 +615,27 @@ async function startPicking() { // 📍 button
   stopAnimation()
   following.value = false
   step.value = 'pick'
+  marking.value = null
   pickedBecauseLost.value = false
 
   await nextTick() // wait for the shorter pick sheet to render (Vue updates the page in batches)
   showPoint(userLocation.value ?? startPoint.value) // bring the current location under the centred marker
+}
+
+// TEST BRANCH ONLY: "Mark checkpoint" in the diagnostics panel. Uses the pick step, but records the spot instead of
+// moving you there. `moved`: the map opens centred on the dot, so saving it untouched would always read 0 m off.
+const marking = ref(null) // { at, dot, moved } from when the button was tapped; null = not marking
+async function startMarking() {
+  const fix = locationFix.value
+  const arrival = { at: Date.now(), dot: fix && { ...fix }, moved: false } // before anything else: the dot as you arrived
+  startPicking() // clears marking
+  marking.value = arrival
+}
+
+async function confirmCheckpoint() {
+  stopAnimation()
+  markCheckpoint({ ...visibleCenter(), floor: mapFloor.value }, marking.value)
+  await leavePicking()
 }
 
 async function confirmLocation() { // "Confirm Location" button
@@ -603,6 +653,7 @@ async function cancelPicking() { // "Cancel" link, or the 📍 button again
 
 async function leavePicking() {
   step.value = 'destination'
+  marking.value = null
   following.value = true
   await nextTick() // wait for the taller destination sheet to render
   if (userLocation.value) showPoint(userLocation.value) // glide so the dot sits in the middle of the new visible area
@@ -796,6 +847,7 @@ function onPointerMove(event) { // finger or mouse moved: pan, or pinch-zoom wit
     tapStart = null
   }
 
+  if (marking.value && !tapStart) marking.value.moved = true // a drag, not a tap
   if (pointers.size === 1) {
     offsetX.value += current.x - previous.x
     offsetY.value += current.y - previous.y
@@ -1055,6 +1107,21 @@ const sheetObserver = import.meta.client // only in the browser: Nuxt also rende
   ? new ResizeObserver(() => { sheetHeight.value = sheet.value?.offsetHeight ?? 0 })
   : null
 
+// iOS only lets the app ask for motion access during a tap, and location starts when the page opens (no tap), so
+// the first request is refused. The first tap anywhere on the page asks again, so steps + compass start without the
+// user finding the Allow motion button (it stays as a fallback).
+let askingMotion = false // a tap fires both touchend and click: ask once
+async function askMotionOnFirstTap() {
+  if (motionStatus.value !== 'permission-denied' || motionRetryFailed.value || askingMotion) return
+  askingMotion = true
+  try { await retryMotion() } finally { askingMotion = false }
+}
+function removeMotionTapListeners() {
+  window.removeEventListener('touchend', askMotionOnFirstTap)
+  window.removeEventListener('click', askMotionOnFirstTap)
+}
+watch([motionStatus, motionRetryFailed], ([status, failed]) => { if (status === 'running' || failed) removeMotionTapListeners() })
+
 onMounted(() => { // runs once the page is on screen in the browser
   // The server-rendered <img> may finish loading before Vue attaches @load
   if (mapImage.value?.complete && mapImage.value.naturalWidth) onImageLoad()
@@ -1063,6 +1130,8 @@ onMounted(() => { // runs once the page is on screen in the browser
   loadLegend()
   FLOORS.forEach(option => loadRouteGrid(option.level).catch(() => {})) // start loading each floor's grid now so Find Route is quick; errors show when it's pressed
   startLocation() // BLE positioning; if it's unavailable the user just places themselves by hand
+  window.addEventListener('touchend', askMotionOnFirstTap, { passive: true })
+  window.addEventListener('click', askMotionOnFirstTap)
   window.addEventListener('resize', onResize)
   sheetObserver.observe(sheet.value)
 })
@@ -1070,6 +1139,7 @@ onMounted(() => { // runs once the page is on screen in the browser
 onBeforeUnmount(() => { // runs when leaving the page: stop animations and listeners so nothing keeps running
   stopAnimation()
   stopLocation()
+  removeMotionTapListeners()
   window.removeEventListener('resize', onResize)
   sheetObserver.disconnect()
 })
@@ -1446,11 +1516,18 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   cursor: default;
 }
 
-.baro-debug {
+.debug-readouts {
   position: absolute;
   top: max(16px, env(safe-area-inset-top));
   left: 16px;
   max-width: calc(100% - 140px); /* clear of the floor switcher */
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none; /* never blocks map drags */
+}
+
+.debug-readout {
   padding: 6px 10px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
@@ -1461,6 +1538,30 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   pointer-events: none; /* never blocks map drags */
+}
+
+.panel-toggle {
+  align-self: flex-start;
+  pointer-events: auto;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rec-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--color-error);
+  vertical-align: 0;
+}
+
+.debug-file {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
 }
 
 .map-controls {
@@ -1665,6 +1766,11 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   margin: 6px 0 16px;
   color: var(--color-text-muted);
   font-size: 14px;
+}
+
+.motion-warning {
+  margin-top: -10px; /* sits right under the hint above it */
+  color: var(--color-text);
 }
 
 .link-button {

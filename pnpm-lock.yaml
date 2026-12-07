@@ -178,15 +178,21 @@ importers:
       '@capacitor/core':
         specifier: ^8.5.3
         version: 8.5.3
+      '@capacitor/filesystem':
+        specifier: ^8.1.5
+        version: 8.1.5(@capacitor/core@8.5.3)
       '@capacitor/geolocation':
         specifier: ^8.2.4
         version: 8.2.4(@capacitor/core@8.5.3)
       '@capacitor/ios':
         specifier: ^8.5.3
         version: 8.5.3(@capacitor/core@8.5.3)
-      '@capacitor/motion':
-        specifier: ^8.0.1
-        version: 8.0.1(@capacitor/core@8.5.3)
+      '@capawesome/capacitor-compass':
+        specifier: 0.1.2
+        version: 0.1.2(@capacitor/core@8.5.3)
+      '@capgo/capacitor-accelerometer':
+        specifier: 8.0.59
+        version: 8.0.59(@capacitor/core@8.5.3)
       '@capgo/capacitor-barometer':
         specifier: 8.0.23
         version: 8.0.23(@capacitor/core@8.5.3)
@@ -376,6 +382,11 @@ packages:
   '@capacitor/core@8.5.3':
     resolution: {integrity: sha512-oBE1oGuYE4ZzYYrulC75OuHdSsD6zLUy7d5o1tFwDLG4govGoubY15cxpiI5l0+q87Lm5p0bhbehMdzJg4aFag==}
 
+  '@capacitor/filesystem@8.1.5':
+    resolution: {integrity: sha512-m1RkI8L83NJeppEKyRWioK3MDp2vjlA+QfUQcF8/xRlcXNC2HYxqoyYJ+K4M0EcVovy+g+4F24S05+bhK4Vgdg==}
+    peerDependencies:
+      '@capacitor/core': '>=8.0.0'
+
   '@capacitor/geolocation@8.2.4':
     resolution: {integrity: sha512-FDcUiPQc2AXSTAV61QSDPXml11guKBx5HPEkdWvUqw7kMqrc2Ucp0bsWngeLyRs/01a5aWBI0hEuvetuF3PsrQ==}
     peerDependencies:
@@ -386,13 +397,18 @@ packages:
     peerDependencies:
       '@capacitor/core': ^8.5.0
 
-  '@capacitor/motion@8.0.1':
-    resolution: {integrity: sha512-kON6AwzCzMmyw6A76G0zLF/Q7xVPMC66HSfTSCgpMNwoQkRMMMEDHQbfFxZYLmCcS/4apy3lzG/HTvE5coAZiw==}
+  '@capacitor/synapse@1.0.4':
+    resolution: {integrity: sha512-/C1FUo8/OkKuAT4nCIu/34ny9siNHr9qtFezu4kxm6GY1wNFxrCFWjfYx5C1tUhVGz3fxBABegupkpjXvjCHrw==}
+
+  '@capawesome/capacitor-compass@0.1.2':
+    resolution: {integrity: sha512-LIaXlbFhmVCRYA+nk2vDVAzdk3PHMhrQ+NuNH4IuKVGwquBrVtwM9TPpjV+47EzJIpWaWXmzE6glNioO5uXpcg==}
     peerDependencies:
       '@capacitor/core': '>=8.0.0'
 
-  '@capacitor/synapse@1.0.4':
-    resolution: {integrity: sha512-/C1FUo8/OkKuAT4nCIu/34ny9siNHr9qtFezu4kxm6GY1wNFxrCFWjfYx5C1tUhVGz3fxBABegupkpjXvjCHrw==}
+  '@capgo/capacitor-accelerometer@8.0.59':
+    resolution: {integrity: sha512-vX/W06wtQ/uLWPcX7POiTZjVSF5oHswXPcTTkPx1nk08zkfnCDSYWMk0wudiux3lEZsNnXbvScG9ovFz/2HlHQ==}
+    peerDependencies:
+      '@capacitor/core': '>=8.0.0'
 
   '@capgo/capacitor-barometer@8.0.23':
     resolution: {integrity: sha512-NuxPTcVeiZlVf1otjrxmEUJNXd5dUd1FyihICdZVf1sKRSvpH34UZI7WP49UmjqDoSeIQFTkMkT7Gsie1TeoVw==}
@@ -4328,6 +4344,11 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
+  '@capacitor/filesystem@8.1.5(@capacitor/core@8.5.3)':
+    dependencies:
+      '@capacitor/core': 8.5.3
+      '@capacitor/synapse': 1.0.4
+
   '@capacitor/geolocation@8.2.4(@capacitor/core@8.5.3)':
     dependencies:
       '@capacitor/core': 8.5.3
@@ -4337,11 +4358,15 @@ snapshots:
     dependencies:
       '@capacitor/core': 8.5.3
 
-  '@capacitor/motion@8.0.1(@capacitor/core@8.5.3)':
+  '@capacitor/synapse@1.0.4': {}
+
+  '@capawesome/capacitor-compass@0.1.2(@capacitor/core@8.5.3)':
     dependencies:
       '@capacitor/core': 8.5.3
 
-  '@capacitor/synapse@1.0.4': {}
+  '@capgo/capacitor-accelerometer@8.0.59(@capacitor/core@8.5.3)':
+    dependencies:
+      '@capacitor/core': 8.5.3
 
   '@capgo/capacitor-barometer@8.0.23(@capacitor/core@8.5.3)':
     dependencies:
