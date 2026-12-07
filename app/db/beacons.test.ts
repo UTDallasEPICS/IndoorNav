@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs'
+import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/sqlite-proxy'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toBeaconRegistry, type StoredBeacon } from '../utils/location/beaconRegistry'
 import { enuToPlan } from '../utils/location/geo/floorTransform'
 import { wgs84ToEnu } from '../utils/location/geo/wgs84'
 import { spnVenue } from '../utils/location/venues/spn'
 import { importBeaconSurvey, listBeacons, parseBeaconSurvey, parseCsv, removeStaleSurveys, surveyLocalToWgs84, type SurveyFloorMeta } from './beacons'
 import * as schema from './schema'
-import { SPN1_LEVEL1, SPN1_LEVEL2 } from './seed'
+import { seedSurveys, SPN1_LEVEL1, SPN1_LEVEL2 } from './seed'
 
 const SURVEY = 'public/data/surveys/spn-level1'
 const csv = readFileSync(`${SURVEY}-beacons-20261030-2055.csv`, 'utf8')
@@ -188,6 +189,79 @@ describe('importBeaconSurvey (in SQLite)', () => {
     // 37 and 52 seeded alone: an AP in both surveys now counts only on its stronger floor, with that survey's fit
     expect(registry.filter((b) => b.floorId === 'spn1-l1')).toHaveLength(30)
     expect(registry.filter((b) => b.floorId === 'spn1-l2')).toHaveLength(41) // 33 before the static beacons
+  })
+
+  describe('seedSurveys', () => {
+    afterEach(() => vi.unstubAllGlobals())
+    const floors = [{ floorId: 1, surveys: SPN1_LEVEL1.surveys }, { floorId: 2, surveys: SPN1_LEVEL2.surveys }]
+    const usable = async (db: Awaited<ReturnType<typeof openDb>>) => {
+      const registry = toBeaconRegistry(await listBeacons(db), spnVenue)
+      return ['spn1-l1', 'spn1-l2'].map((id) => registry.filter((b) => b.floorId === id).length)
+    }
+    const openTwoFloors = async () => {
+      const db = await openDb()
+      await db.insert(schema.floors).values({ building_id: 1, level: 2, svg_path: '', grid_path: '' })
+      return db
+    }
+    const stubFetch = () => {
+      const fetch = vi.fn(async (path: string) => new Response(readFileSync(`public${path}`, 'utf8')))
+      vi.stubGlobal('fetch', fetch)
+      return fetch
+    }
+    // A device whose level 2 survey was imported while level 1's had already lost its shared APs
+    const openBroken = async () => {
+      const db = await openTwoFloors()
+      await importBeaconSurvey(db, { floorId: 1, name: SPN1_LEVEL1.surveys[0]!.name, csv, floor })
+      const s2 = SPN1_LEVEL2.surveys[0]!
+      const csv2 = readFileSync(`public${s2.csv_path}`, 'utf8')
+      const inLevel2 = new Set(csv2.split('\n').slice(1).map((line) => line.split(',')[8]?.toLowerCase()))
+      for (const b of await listBeacons(db)) {
+        if (inLevel2.has(b.instance)) await db.delete(schema.beacons).where(eq(schema.beacons.instance, b.instance))
+      }
+      const floor2 = { ...JSON.parse(readFileSync(`public${s2.floor_path}`, 'utf8')), geo: s2.geo }
+      await importBeaconSurvey(db, { floorId: 2, name: s2.name, csv: csv2, floor: floor2, resolutions: s2.resolutions })
+      return db
+    }
+
+    it('repairs a device whose shared APs ended up on the wrong floor, then leaves it alone', async () => {
+      const db = await openBroken()
+      expect((await listBeacons(db)).find((b) => b.instance === '41028*fc0000')!.level).toBe(2)
+      const fetch = stubFetch()
+      await seedSurveys(db, floors)
+      expect(await usable(db)).toEqual([30, 41]) // same as a fresh install
+      expect((await listBeacons(db)).find((b) => b.instance === '41028*fc0000')!.level).toBe(1)
+
+      fetch.mockClear()
+      await seedSurveys(db, floors)
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('reloads every floor when one floor\'s survey is replaced', async () => {
+      const db = await openTwoFloors()
+      stubFetch()
+      await seedSurveys(db, [floors[0]!, { floorId: 2, surveys: [{ ...SPN1_LEVEL2.surveys[0]!, name: 'older' }] }])
+      await seedSurveys(db, floors)
+      expect(await usable(db)).toEqual([30, 41])
+      expect(await db.select().from(schema.beacon_surveys)).toHaveLength(2)
+    })
+
+    it('finishes an interrupted reload', async () => {
+      const db = await openTwoFloors()
+      stubFetch()
+      await seedSurveys(db, floors)
+      await db.update(schema.beacon_surveys).set({ imported_at: 0 }).where(eq(schema.beacon_surveys.floor_id, 2))
+      await db.delete(schema.beacons).where(eq(schema.beacons.floor_id, 2))
+      await seedSurveys(db, floors)
+      expect(await usable(db)).toEqual([30, 41])
+    })
+
+    it('keeps the old beacons when a file can\'t be loaded', async () => {
+      const db = await openBroken()
+      const before = await usable(db)
+      vi.stubGlobal('fetch', async () => new Response('', { status: 404 }))
+      await expect(seedSurveys(db, floors)).rejects.toThrow()
+      expect(await usable(db)).toEqual(before)
+    })
   })
 })
 

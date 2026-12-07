@@ -1,9 +1,9 @@
-import { and, count, eq } from 'drizzle-orm'
+import { and, count, eq, inArray } from 'drizzle-orm'
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy'
-import { importBeaconSurvey, isSurveyImported, removeStaleSurveys, type AmbiguityResolutions, type SurveyFloorMeta } from './beacons'
+import { importBeaconSurvey, removeStaleSurveys, type AmbiguityResolutions, type SurveyFloorMeta } from './beacons'
 import * as schema from './schema'
 
-const { buildings, floors, rooms } = schema
+const { beacon_surveys, buildings, floors, rooms } = schema
 
 /** A bundled bSLAM survey export */
 interface SurveyConfig {
@@ -85,7 +85,42 @@ async function fetchOk(path: string) {
 export async function seed(db: SqliteRemoteDatabase<typeof schema>) {
   await db.insert(buildings).values({ name: 'SPN1' }).onConflictDoNothing()
   const [building] = await db.select().from(buildings).where(eq(buildings.name, 'SPN1'))
-  for (const data of SPN1_FLOORS) await seedFloor(db, building!.id, data)
+  const seeded: SeededFloor[] = []
+  for (const data of SPN1_FLOORS) seeded.push({ floorId: await seedFloor(db, building!.id, data), surveys: data.surveys })
+  await seedSurveys(db, seeded)
+}
+
+interface SeededFloor { floorId: number, surveys: SurveyConfig[] }
+
+/**
+ * Part of every stored survey name; raise it to make every device reload its surveys.
+ * 2: devices updated from before 2026-11-17 had lost level 1 APs to level 2 (see seedSurveys).
+ */
+const SURVEY_LOAD_VERSION = 2
+const storedName = (survey: SurveyConfig) => `${survey.name}#${SURVEY_LOAD_VERSION}`
+
+/**
+ * Imports the floors' surveys, all or nothing: if any was added, replaced or left half imported, all are reloaded.
+ * An AP heard on two floors is stored once, on the floor that heard it strongest, so replacing only one floor's
+ * survey would delete APs (or keep them on the wrong floor) with nothing left from the other floor to compare with.
+ */
+export async function seedSurveys(db: SqliteRemoteDatabase<typeof schema>, seeded: SeededFloor[]) {
+  const wanted = seeded.flatMap(({ floorId, surveys }) => surveys.map(survey => ({ floorId, survey, name: storedName(survey) })))
+  const stored = await db.select().from(beacon_surveys).where(inArray(beacon_surveys.floor_id, seeded.map(f => f.floorId)))
+  const upToDate = stored.length === wanted.length
+    && wanted.every(w => stored.some(s => s.name === w.name && s.floor_id === w.floorId && s.imported_at > 0))
+  if (upToDate) return
+
+  // Load every file before deleting anything, so a failed load leaves the old beacons in place
+  const loaded = await Promise.all(wanted.map(async ({ floorId, survey, name }) => {
+    const [csv, floorMeta] = await Promise.all([
+      fetchOk(survey.csv_path).then(r => r.text()),
+      fetchOk(survey.floor_path).then(r => r.json() as Promise<SurveyFloorMeta>),
+    ])
+    return { floorId, name, csv, floor: { ...floorMeta, geo: survey.geo ?? floorMeta.geo }, resolutions: survey.resolutions }
+  }))
+  for (const { floorId } of seeded) await removeStaleSurveys(db, floorId, [])
+  for (const survey of loaded) await importBeaconSurvey(db, survey)
 }
 
 async function seedFloor(db: SqliteRemoteDatabase<typeof schema>, buildingId: number, data: typeof SPN1_FLOORS[number]) {
@@ -115,14 +150,5 @@ async function seedFloor(db: SqliteRemoteDatabase<typeof schema>, buildingId: nu
     })))
   }
 
-  // Surveys dropped from the list (e.g. replaced by a re-survey) are removed along with the beacons they set
-  await removeStaleSurveys(db, floor!.id, data.surveys.map(s => s.name))
-  for (const survey of data.surveys) {
-    if (await isSurveyImported(db, survey.name)) continue
-    const [csv, floorMeta] = await Promise.all([
-      fetchOk(survey.csv_path).then(r => r.text()),
-      fetchOk(survey.floor_path).then(r => r.json() as Promise<SurveyFloorMeta>),
-    ])
-    await importBeaconSurvey(db, { floorId: floor!.id, name: survey.name, csv, floor: { ...floorMeta, geo: survey.geo ?? floorMeta.geo }, resolutions: survey.resolutions })
-  }
+  return floor!.id
 }
