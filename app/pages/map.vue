@@ -348,6 +348,12 @@
 
           <p v-if="destinationError" class="destination-error">{{ destinationError }}</p>
 
+          <!-- Accessible routes: only the elevator between floors (useFloorRoute's preference). Same switch as the legend's. -->
+          <label class="avoid-stairs">
+            <span>Avoid stairs</span>
+            <input v-model="avoidStairs" type="checkbox" role="switch">
+          </label>
+
           <button class="primary-button" type="submit" :disabled="routeLoading || !destination.trim()">
             {{ routeLoading ? 'Finding route…' : 'Find Route' }} <!-- button text changes while the route is being found -->
           </button>
@@ -1004,6 +1010,12 @@ watch(() => userLocation.value?.floor, (level, previous) => {
   }
   legIndex.value = index
   showLeg(index)
+})
+
+// "Avoid stairs" switch: on = elevator only between floors; off = whichever is quicker
+const avoidStairs = computed({
+  get: () => preference.value === 'elevator',
+  set: on => { preference.value = on ? 'elevator' : 'any' }
 })
 
 // Stairs/elevator choice changed: plan again if this trip changes floors
@@ -1932,6 +1944,53 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   margin: -8px 0 12px;
   color: var(--color-error);
   font-size: 13px;
+}
+
+.avoid-stairs { /* "Avoid stairs [switch]" above Find Route */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -4px 0 16px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.avoid-stairs input { /* a phone-style switch drawn from the checkbox, like the legend's */
+  appearance: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--color-border);
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.avoid-stairs input::after { /* the knob */
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.2s ease;
+}
+
+.avoid-stairs input:checked {
+  background: var(--color-primary);
+}
+
+.avoid-stairs input:checked::after {
+  transform: translateX(18px);
+}
+
+.avoid-stairs input:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 2px;
 }
 
 .primary-button {

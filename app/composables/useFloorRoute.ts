@@ -6,6 +6,16 @@ import { planRoute, type FloorPoint, type RouteLeg } from '~/utils/plan-route'
 
 export type FloorChangePreference = 'any' | 'elevator' | 'stairs'
 
+const PREFERENCE_KEY = 'floorChangePreference'
+
+function loadPreference(): FloorChangePreference {
+  try {
+    const saved = localStorage.getItem(PREFERENCE_KEY)
+    if (saved === 'any' || saved === 'elevator' || saved === 'stairs') return saved
+  } catch {}
+  return 'any'
+}
+
 /** About the whole trip, not one leg: where it ends (room) and the room it starts in, if any (startRoom). */
 export interface Trip<Room = unknown> {
   room: Room
@@ -20,7 +30,9 @@ export function useFloorRoute<Room>(route: Ref<ShownRoute<Room> | null>, mapFloo
   const legIndex = ref(0) // the leg the user is on
   let trip: Trip<Room> | null = null
 
-  const preference = ref<FloorChangePreference>('any')
+  // Remembered on the phone, so someone who can't use stairs sets "Avoid stairs" once (C02: never leaves the device)
+  const preference = ref<FloorChangePreference>(loadPreference())
+  watch(preference, value => { try { localStorage.setItem(PREFERENCE_KEY, value) } catch {} })
   const routeOptions = computed(() => ({
     avoidStairs: preference.value === 'elevator',
     avoidElevators: preference.value === 'stairs'
