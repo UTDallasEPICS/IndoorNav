@@ -228,6 +228,9 @@ Decision drivers to respect:
 - [ ] Map UI shows SPN1, user position, and the route (start/destination picking exists in `app/pages/map.vue`).
 - [ ] "Create event" feature.
 - [ ] Apple Developer / Google Play accounts and UTD authorization letter sorted for TestFlight / Play testing. *Due Nov 13*
+  - 2026-12-07: iOS builds are published under UTD's **NPTS** Apple Developer account (not EPICS, not a personal
+    team), bundle ID `edu.utdallas.epics.indoornav`. Personal bundle IDs in `project.pbxproj` are for device testing
+    only. `ITSAppUsesNonExemptEncryption` = false is set in Info.plist. Team access not yet granted.
 - [ ] People outside the team can use the app to reach a room easily. *Milestone: Nov 27*
 
 ## Semester success criteria (Expo)
