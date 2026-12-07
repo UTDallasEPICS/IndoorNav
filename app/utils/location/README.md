@@ -249,6 +249,23 @@ written to the debug log as `tuning`). Simulated SPN1 level 1 (4 routes, 6 seeds
 all-on was less accurate (2.78 -> 3.37 m mean at 5 degrees), so compare them on recorded walks. `learnErrors` only
 works with StepKalman. `glide` and `stickyRoute` are map-only and aren't in these numbers.
 
+**Floors and the atrium (2026-12-06).** Three more switches, replayed on the recorded walks
+(`REPLAY=all pnpm exec vitest run app/utils/location/sim/replay.test.ts --disableConsoleIntercept`, logs in
+`location-logs/`, never committed):
+
+- `floorLock`: SPN1 level 1 under level 2's two openings (the atrium part of 1.1 marked OPEN TO BELOW, and the 1.1A
+  lobby) is level 1 only (`Floor.floorOnlyAreas`, `fusion/floorOnlyAreas.ts`). A fused position at least 2 m inside
+  one puts BLE fixes on level 1 and re-anchors the barometer there. The dot's wall grid also treats these areas as
+  open floor (the route grid draws furniture there: ~15% of the atrium opening was walls), and the hallway hint is
+  off there.
+- `strictFloor`: beacons that the surveys heard within 6 dB as loudly from the other floor don't vote on the floor
+  (`beacons.floor_margin_db`, `floorVote.ts`), and after the first 2 minutes BLE alone can't move a floor the
+  barometer didn't climb to (`bleReanchorWindowMs`). The walk of 2026-12-06 18:18: 4 false floor changes and 2
+  wrong-floor checkpoints, now none.
+- `catchUp`: when the last 8 s of BLE fixes agree on an offset the filter can't explain, it loosens so the dot moves
+  over (`fusion/disagreement.ts`). Same walk: a minute 13-15 m off now recovers within ~20 s; over all 33 recorded
+  checkpoints the 90th percentile error drops from ~13 m to ~7.5 m.
+
 **Checkpoints.** On arriving at a known spot, stop and tap **Mark checkpoint** at once, drag the map until the marker
 is where you stand, and save. Stay still throughout: the error is the dot's when you tapped, and the log's
 `ble.readings` between `arrivedAt` and `placedAt` become fingerprint data for that spot (wait 5-10 s before saving).
