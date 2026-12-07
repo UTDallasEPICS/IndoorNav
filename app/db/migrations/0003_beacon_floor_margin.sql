@@ -1,0 +1,1 @@
+ALTER TABLE `beacons` ADD `floor_margin_db` real;
