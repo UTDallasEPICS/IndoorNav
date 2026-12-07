@@ -195,11 +195,13 @@
 
     <!-- Test readouts (top left): barometer (SHOW_BAROMETER_DEBUG) and the location debug log, when a build has it on -->
     <div class="debug-readouts">
-      <!-- TEST BRANCH ONLY: location numbers and a switch per accuracy fix -->
-      <button type="button" class="debug-readout panel-toggle" :aria-expanded="showDiagnostics" @click="showDiagnostics = !showDiagnostics">
-        {{ showDiagnostics ? 'Hide diagnostics' : 'Diagnostics' }}
-      </button>
-      <DiagnosticsPanel v-if="showDiagnostics && step !== 'pick'" @mark="startMarking" />
+      <!-- Testers only (NUXT_PUBLIC_LOCATION_DIAGNOSTICS): location numbers and a switch per accuracy fix -->
+      <template v-if="DIAGNOSTICS">
+        <button type="button" class="debug-readout panel-toggle" :aria-expanded="showDiagnostics" @click="showDiagnostics = !showDiagnostics">
+          {{ showDiagnostics ? 'Hide diagnostics' : 'Diagnostics' }}
+        </button>
+        <DiagnosticsPanel v-if="showDiagnostics && step !== 'pick'" @mark="startMarking" />
+      </template>
       <!-- Barometer readout for testing floor changes. Remove before release. -->
       <div v-if="SHOW_BAROMETER_DEBUG" class="debug-readout">
         <template v-if="barometerReading?.pressureHpa">
@@ -357,6 +359,8 @@ import { buildDirections, enclosingRoom, locateOnRoute, instructionAt, OFF_ROUTE
 // Core module (composables/useNavigation.ts): live location from the location module, and A* routes on the device
 const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion, markCheckpoint } = useNavigation()
 // TEST BRANCH ONLY: the diagnostics panel, remembered between visits
+// Whether this build shows the Diagnostics button (nuxt.config.ts: runtimeConfig.public.locationDiagnostics)
+const DIAGNOSTICS = ['true', '1', true].includes(useRuntimeConfig().public.locationDiagnostics)
 const showDiagnostics = ref(localStorage.getItem('test.showDiagnostics') === '1')
 watch(showDiagnostics, on => localStorage.setItem('test.showDiagnostics', on ? '1' : '0'))
 

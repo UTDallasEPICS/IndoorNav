@@ -349,7 +349,8 @@ NUXT_PUBLIC_LOCATION_DEBUG_LOG=true pnpm cap:run:ios      # or cap:run:android /
 ```
 
 The flag is baked in when the web bundle is built (`runtimeConfig.public.locationDebugLog` in `nuxt.config.ts`),
-so run plain `pnpm cap:sync` again before any build you hand to other people. While it records, the map shows
+so run plain `pnpm cap:sync` again before any build you hand to other people. The map's Diagnostics button (live
+numbers, a switch per accuracy fix, checkpoint marking) works the same way: `NUXT_PUBLIC_LOCATION_DIAGNOSTICS=true`. While it records, the map shows
 "Logging location" and the file name at the top left. A new file starts each time location starts.
 
 What's in it (one JSON object per line, `{ at, kind, ... }`; full list in `debug/debugLog.ts`):

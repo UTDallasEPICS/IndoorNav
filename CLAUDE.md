@@ -96,6 +96,8 @@ pnpm cap:run:ios         # build and run on a simulator/device (also cap:run:and
 
 # Location debug log: record sensor inputs + filter decisions to a file on the phone (app/utils/location/README.md)
 NUXT_PUBLIC_LOCATION_DEBUG_LOG=true pnpm cap:run:ios
+# Diagnostics button on the map (live numbers, accuracy switches, checkpoint marking); testers only
+NUXT_PUBLIC_LOCATION_DIAGNOSTICS=true pnpm cap:run:ios
 
 # Live reload on a phone: serve on LAN, then point the app at it
 pnpm dev --host
