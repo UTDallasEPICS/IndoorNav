@@ -1103,6 +1103,21 @@ const sheetObserver = import.meta.client // only in the browser: Nuxt also rende
   ? new ResizeObserver(() => { sheetHeight.value = sheet.value?.offsetHeight ?? 0 })
   : null
 
+// iOS only lets the app ask for motion access during a tap, and location starts when the page opens (no tap), so
+// the first request is refused. The first tap anywhere on the page asks again, so steps + compass start without the
+// user finding the Allow motion button (it stays as a fallback).
+let askingMotion = false // a tap fires both touchend and click: ask once
+async function askMotionOnFirstTap() {
+  if (motionStatus.value !== 'permission-denied' || motionRetryFailed.value || askingMotion) return
+  askingMotion = true
+  try { await retryMotion() } finally { askingMotion = false }
+}
+function removeMotionTapListeners() {
+  window.removeEventListener('touchend', askMotionOnFirstTap)
+  window.removeEventListener('click', askMotionOnFirstTap)
+}
+watch([motionStatus, motionRetryFailed], ([status, failed]) => { if (status === 'running' || failed) removeMotionTapListeners() })
+
 onMounted(() => { // runs once the page is on screen in the browser
   // The server-rendered <img> may finish loading before Vue attaches @load
   if (mapImage.value?.complete && mapImage.value.naturalWidth) onImageLoad()
@@ -1111,6 +1126,8 @@ onMounted(() => { // runs once the page is on screen in the browser
   loadLegend()
   FLOORS.forEach(option => loadRouteGrid(option.level).catch(() => {})) // start loading each floor's grid now so Find Route is quick; errors show when it's pressed
   startLocation() // BLE positioning; if it's unavailable the user just places themselves by hand
+  window.addEventListener('touchend', askMotionOnFirstTap, { passive: true })
+  window.addEventListener('click', askMotionOnFirstTap)
   window.addEventListener('resize', onResize)
   sheetObserver.observe(sheet.value)
 })
@@ -1118,6 +1135,7 @@ onMounted(() => { // runs once the page is on screen in the browser
 onBeforeUnmount(() => { // runs when leaving the page: stop animations and listeners so nothing keeps running
   stopAnimation()
   stopLocation()
+  removeMotionTapListeners()
   window.removeEventListener('resize', onResize)
   sheetObserver.disconnect()
 })
