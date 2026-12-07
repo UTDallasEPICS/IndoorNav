@@ -230,6 +230,9 @@ describe('importBeaconSurvey (in SQLite)', () => {
       await seedSurveys(db, floors)
       expect(await usable(db)).toEqual([30, 41]) // same as a fresh install
       expect((await listBeacons(db)).find((b) => b.instance === '41028*fc0000')!.level).toBe(1)
+      // Heard about as loudly from both floors (-66 / -65 dBm), so it won't vote on the floor
+      expect((await listBeacons(db)).find((b) => b.instance === '42029*300000')!.floorMarginDb).toBe(1)
+      expect((await listBeacons(db)).find((b) => b.instance === '41028*fc0000')!.floorMarginDb).toBe(26)
 
       fetch.mockClear()
       await seedSurveys(db, floors)

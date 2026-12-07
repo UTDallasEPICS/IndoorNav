@@ -45,7 +45,8 @@ const FIXES = [
   ['learnErrors', 'Learn compass + step error (Kalman)'],
   ['hallwayHint', 'Hallway direction hint'],
   ['bleDelay', 'Allow for BLE delay'],
-  ['wallAware', 'Keep dot out of walls']
+  ['wallAware', 'Keep dot out of walls'],
+  ['strictFloor', 'Floor changes need the barometer']
 ]
 
 // A plain copy a few times a second: the numbers change far more often than anyone can read

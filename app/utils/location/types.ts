@@ -171,6 +171,11 @@ export interface BeaconRegistryEntry {
   rssiSigmaDb?: number
   /** How well the survey pinned the beacon's position, 1 sigma along its worst direction (m) */
   positionSigmaM?: number
+  /**
+   * How much louder its own floor's survey heard it than another floor's (dB, max RSSI). Missing when only one floor's
+   * survey heard it. A small margin means it's heard as well from both floors, so it doesn't vote on the floor.
+   */
+  floorMarginDb?: number
 }
 
 export interface VenueConfig {

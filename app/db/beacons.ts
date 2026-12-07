@@ -212,6 +212,41 @@ export async function importBeaconSurvey(
 }
 
 /**
+ * For every AP heard by surveys of more than one floor: how much louder its own floor's survey heard it than the next
+ * floor's (max RSSI, dB), keyed `namespace:instance`. An AP heard about as well from both floors can't say which floor
+ * the phone is on, so the BLE floor vote skips it.
+ */
+export function floorMargins(surveys: Array<{ floorId: number, csv: string, floor: SurveyFloorMeta, resolutions?: AmbiguityResolutions }>) {
+  const loudest = new Map<string, Map<number, number>>()
+  for (const survey of surveys) {
+    for (const b of parseBeaconSurvey(survey.csv, survey.floor, survey.resolutions).beacons) {
+      if (b.max_rssi_dbm == null) continue
+      const key = `${b.namespace}:${b.instance}`
+      const byFloor = loudest.get(key) ?? new Map<number, number>()
+      byFloor.set(survey.floorId, Math.max(byFloor.get(survey.floorId) ?? -Infinity, b.max_rssi_dbm))
+      loudest.set(key, byFloor)
+    }
+  }
+  const margins = new Map<string, number>()
+  for (const [key, byFloor] of loudest) {
+    if (byFloor.size < 2) continue
+    const [first, second] = [...byFloor.values()].sort((a, b) => b - a)
+    margins.set(key, first! - second!)
+  }
+  return margins
+}
+
+/** Stores `floorMargins` on the beacons; APs not in it get null (heard by one floor's survey only) */
+export async function storeFloorMargins(db: SqliteRemoteDatabase<typeof schema>, margins: Map<string, number>) {
+  await db.update(beacons).set({ floor_margin_db: null })
+  for (const [key, margin] of margins) {
+    const [namespace, instance] = key.split(':')
+    await db.update(beacons).set({ floor_margin_db: margin })
+      .where(and(eq(beacons.namespace, namespace!), eq(beacons.instance, instance!)))
+  }
+}
+
+/**
  * Deletes a floor's imported surveys that aren't in `keep`, and the beacons they last set, so a replaced survey's
  * beacons don't linger on devices that imported it. Beacons not set by a survey (survey_id null) are kept.
  */
@@ -240,7 +275,8 @@ export async function listBeacons(db: SqliteRemoteDatabase<typeof schema>): Prom
       pathLossExponent: beacons.path_loss_exponent,
       heightOffsetM: beacon_surveys.height_offset_m,
       fitRmseDb: beacons.fit_rmse_db,
-      sigmaMajorM: beacons.sigma_major_m
+      sigmaMajorM: beacons.sigma_major_m,
+      floorMarginDb: beacons.floor_margin_db
     })
     .from(beacons)
     .innerJoin(floors, eq(beacons.floor_id, floors.id))

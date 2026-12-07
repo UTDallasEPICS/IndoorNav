@@ -10,7 +10,7 @@ import type { LocationProvider } from '../LocationProvider'
 import { ApRssiBank, DEFAULT_AP_RSSI, type ApRssiOptions } from './apRssi'
 import { estimators, type BeaconObservation, type EstimatorName } from './estimators'
 import { ALL_FIXES_ON, type LocationTuning } from '../../tuning'
-import { voteFloorWithShare, type FloorVote } from './floorVote'
+import { DEFAULT_MIN_FLOOR_MARGIN_DB, voteFloorWithShare, type FloorVote } from './floorVote'
 import { rssiToDistance } from './pathLoss'
 import type { BeaconAdvert, BleScanner } from './scanner'
 
@@ -20,6 +20,8 @@ export interface BleProviderOptions {
   updateIntervalMs: number
   /** How many of the strongest beacons vote on the floor */
   floorVoteTopN: number
+  /** Beacons the surveys heard within this many dB as loudly from another floor don't vote (floorVote.ts) */
+  floorVoteMinMarginDb: number
   /** Assumed height of the phone above the floor, for turning 3D ranges into horizontal ones */
   phoneHeightM: number
   /** How packets become one RSSI per AP (must match how the survey measured: see apRssi.ts) */
@@ -56,6 +58,7 @@ export const DEFAULT_BLE_OPTIONS: BleProviderOptions = {
   estimator: 'rssiFit',
   updateIntervalMs: 1000,
   floorVoteTopN: 4,
+  floorVoteMinMarginDb: DEFAULT_MIN_FLOOR_MARGIN_DB,
   phoneHeightM: 1.2,
   rssi: DEFAULT_AP_RSSI,
   defaultSigmaDb: 4,
@@ -145,7 +148,10 @@ export class BleProvider implements LocationProvider {
   private computeFix(now: number): LocationFix | null {
     const index = this.index!
     const readings = this.bank.readings(now).map((r) => ({ ...r, beacon: index.beacons.get(r.beaconId)! }))
-    const vote = voteFloorWithShare(readings.map((r) => ({ floorId: r.beacon.floorId, rssi: r.rssi })), this.options.floorVoteTopN)
+    const vote = voteFloorWithShare(
+      readings.map((r) => ({ floorId: r.beacon.floorId, rssi: r.rssi, floorMarginDb: r.beacon.floorMarginDb })),
+      this.options.floorVoteTopN, this.options.tuning.strictFloor ? this.options.floorVoteMinMarginDb : -Infinity
+    )
     const floorId = this.floorSelector?.(vote, now) ?? vote?.floorId ?? null
     const floorInfo = floorId ? index.floors.get(floorId) : undefined
     if (this.debug.enabled) {

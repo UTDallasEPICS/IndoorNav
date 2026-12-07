@@ -1,6 +1,6 @@
 import { and, count, eq, inArray } from 'drizzle-orm'
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy'
-import { importBeaconSurvey, removeStaleSurveys, type AmbiguityResolutions, type SurveyFloorMeta } from './beacons'
+import { floorMargins, importBeaconSurvey, removeStaleSurveys, storeFloorMargins, type AmbiguityResolutions, type SurveyFloorMeta } from './beacons'
 import * as schema from './schema'
 
 const { beacon_surveys, buildings, floors, rooms } = schema
@@ -95,8 +95,9 @@ interface SeededFloor { floorId: number, surveys: SurveyConfig[] }
 /**
  * Part of every stored survey name; raise it to make every device reload its surveys.
  * 2: devices updated from before 2026-11-17 had lost level 1 APs to level 2 (see seedSurveys).
+ * 3: stores each AP's floor margin (floorMargins), so APs heard as well from both floors don't vote on the floor.
  */
-const SURVEY_LOAD_VERSION = 2
+const SURVEY_LOAD_VERSION = 3
 const storedName = (survey: SurveyConfig) => `${survey.name}#${SURVEY_LOAD_VERSION}`
 
 /**
@@ -121,6 +122,12 @@ export async function seedSurveys(db: SqliteRemoteDatabase<typeof schema>, seede
   }))
   for (const { floorId } of seeded) await removeStaleSurveys(db, floorId, [])
   for (const survey of loaded) await importBeaconSurvey(db, survey)
+  try {
+    await storeFloorMargins(db, floorMargins(loaded))
+  } catch (err) {
+    await db.update(beacon_surveys).set({ imported_at: 0 }) // reload everything next launch
+    throw err
+  }
 }
 
 async function seedFloor(db: SqliteRemoteDatabase<typeof schema>, buildingId: number, data: typeof SPN1_FLOORS[number]) {

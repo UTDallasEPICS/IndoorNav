@@ -107,7 +107,7 @@ export function useNavigation() {
     diagnostics.reset()
     const log = debugLog ? teeDebugLog(diagnostics, debugLog.log) : diagnostics
     log.log('tuning', { ...tuning })
-    const created = createDeviceLocationService({ gps: false, ble: { tuning }, fusion: { stepFilterKind: stepFilterKind.value, tuning }, debugLog: log })
+    const created = createDeviceLocationService({ gps: false, ble: { tuning }, barometer: { tuning }, fusion: { stepFilterKind: stepFilterKind.value, tuning }, debugLog: log })
     service = created
     created.onStatus(status => {
       if (status.provider === 'pdr') {

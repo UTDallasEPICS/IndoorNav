@@ -14,6 +14,7 @@
 // Pure: no timers or platform calls, so it runs in tests. BarometerProvider feeds it pressure samples, and the
 // BLE provider asks it for the floor (passing its vote) before every fix.
 
+import { ALL_FIXES_ON, type LocationTuning } from '../../tuning'
 import type { VenueIndex } from '../../venue'
 import type { FloorVote } from '../ble/floorVote'
 
@@ -43,6 +44,14 @@ export interface BarometerFloorOptions {
   anchorOverrideShare: number
   /** Ignore the barometer once it has been silent this long (ms); BLE's vote picks the floor meanwhile */
   staleAfterMs: number
+  /**
+   * With tuning.strictFloor: how long after the first anchor BLE alone may still move a floor the barometer didn't
+   * climb to (ms). The first vote can be wrong (heard through the atrium), so it gets this long to be corrected; after
+   * that, beacons from the floor above or below can't flip it while the air pressure says the user stayed put.
+   */
+  bleReanchorWindowMs: number
+  /** Which test fixes are on; read on every vote */
+  tuning: LocationTuning
 }
 
 export const DEFAULT_BAROMETER_FLOOR: BarometerFloorOptions = {
@@ -56,7 +65,9 @@ export const DEFAULT_BAROMETER_FLOOR: BarometerFloorOptions = {
   driftTimeConstantMs: 30_000,
   reanchorAfterMs: 20_000,
   anchorOverrideShare: 0.5,
-  staleAfterMs: 5000
+  staleAfterMs: 5000,
+  bleReanchorWindowMs: 120_000,
+  tuning: ALL_FIXES_ON
 }
 
 /** What the tracker currently believes, for debugging and the test readout */
@@ -102,6 +113,8 @@ export class BarometerFloorTracker {
   private evidence: Array<{ timestamp: number, vote: FloorVote }> = []
   private evidenceSince: number | null = null
   private lastCorrectionTime: number | null = null
+  /** When the barometer was first anchored (since the venue was set) */
+  private firstAnchorTime: number | null = null
 
   constructor(options: Partial<BarometerFloorOptions> = {}) {
     this.options = { ...DEFAULT_BAROMETER_FLOOR, ...options }
@@ -165,7 +178,7 @@ export class BarometerFloorTracker {
     if (vote !== null && steady && this.candidate === null) {
       if (confident && vote.floorId === this.floorId) this.correctDrift(timestamp)
       else this.lastCorrectionTime = null
-      const target = this.reanchorTarget(vote, timestamp)
+      const target = this.bleMayMoveFloor(timestamp) ? this.reanchorTarget(vote, timestamp) : null
       if (target) this.anchor(target, timestamp)
     } else {
       this.clearEvidence()
@@ -242,6 +255,12 @@ export class BarometerFloorTracker {
     return best !== null && bestShare >= needed && bestShare > currentShare ? best : null
   }
 
+  /** Whether BLE votes alone may still move the floor (tuning.strictFloor: only early on, see bleReanchorWindowMs) */
+  private bleMayMoveFloor(timestamp: number) {
+    if (!this.options.tuning.strictFloor || this.floorFromBarometer) return true
+    return this.firstAnchorTime !== null && timestamp - this.firstAnchorTime <= this.options.bleReanchorWindowMs
+  }
+
   private clearEvidence() {
     this.evidence = []
     this.evidenceSince = null
@@ -259,9 +278,11 @@ export class BarometerFloorTracker {
     this.candidate = null
     this.clearEvidence()
     this.lastCorrectionTime = timestamp
+    this.firstAnchorTime ??= timestamp
   }
 
   private unanchor() {
+    this.firstAnchorTime = null
     this.offset = null
     this.buildingId = null
     this.buildingFloors = []

@@ -25,6 +25,8 @@ export interface StoredBeacon {
   fitRmseDb?: number | null
   /** Major axis of the survey's 1-sigma position ellipse (m) */
   sigmaMajorM?: number | null
+  /** How much louder its own floor's survey heard it than another floor's (dB); null if only one floor heard it */
+  floorMarginDb?: number | null
 }
 
 export interface BeaconRegistryOptions {
@@ -71,7 +73,8 @@ export function toBeaconRegistry(
       txPower: row.txPowerDbm ?? o.defaultTxPower,
       pathLossExponent: row.pathLossExponent ?? o.defaultPathLossExponent,
       ...(row.fitRmseDb != null && { rssiSigmaDb: row.fitRmseDb }),
-      ...(row.sigmaMajorM != null && { positionSigmaM: row.sigmaMajorM })
+      ...(row.sigmaMajorM != null && { positionSigmaM: row.sigmaMajorM }),
+      ...(row.floorMarginDb != null && { floorMarginDb: row.floorMarginDb })
     })
   }
   return out

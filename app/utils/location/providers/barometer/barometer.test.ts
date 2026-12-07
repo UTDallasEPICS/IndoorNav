@@ -230,6 +230,26 @@ describe('BarometerFloorTracker', () => {
   })
 })
 
+describe('BarometerFloorTracker with tuning.strictFloor', () => {
+  // 20 s of level 2 winning the vote while the air pressure stays flat (beacons heard through the atrium)
+  const flatThenLevel2 = (startS: number) => (t: number) => vote(t < startS * 1000 ? L1 : L2, t < startS * 1000 ? 1 : 0.6)
+
+  it('still corrects a wrong first anchor within the first 2 minutes', () => {
+    const { floors } = run({ seconds: 90, height: () => 0, vote: flatThenLevel2(30) })
+    expect(floors.at(-1)).toBe(L2)
+  })
+
+  it('after that, beacons alone cannot move the floor while the barometer says the user stayed put', () => {
+    const { floors } = run({ seconds: 300, height: () => 0, vote: flatThenLevel2(200) })
+    expect(floors.slice(5).every((f) => f === L1)).toBe(true)
+  })
+
+  it('still follows a real climb', () => {
+    const { floors } = run({ seconds: 300, height: (t) => ramp(t, 200_000, 20_000, 0, 4.27), vote: flatThenLevel2(205) })
+    expect(floors.at(-1)).toBe(L2)
+  })
+})
+
 describe('BarometerProvider', () => {
   it('reports a phone without a barometer as unavailable, and permission problems as denied', async () => {
     for (const [message, state] of [['This phone has no barometer', 'unavailable'], ['Motion & Fitness permission denied', 'permission-denied']]) {

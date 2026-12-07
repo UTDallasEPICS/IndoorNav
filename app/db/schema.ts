@@ -102,6 +102,9 @@ export const beacons = sqliteTable('beacons', {
   peak_rssi_dbm: real('peak_rssi_dbm'),
   max_rssi_dbm: real('max_rssi_dbm'),
   advertised_tx_power_dbm: real('advertised_tx_power_dbm'), // from the Eddystone frame, measured at 0 m
+  // How much louder this floor's survey heard the AP than another floor's survey did (dB, max RSSI). Null when only
+  // one floor's survey heard it. Near 0: the AP is heard as well from both floors, so it can't vote on the floor.
+  floor_margin_db: real('floor_margin_db'),
 
   first_seen: text('first_seen'), // ISO-8601
   last_seen: text('last_seen'),

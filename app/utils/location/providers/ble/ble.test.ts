@@ -5,7 +5,7 @@ import { BleProvider } from './BleProvider'
 import { parseEddystoneUid } from './eddystone'
 import { ApRssiBank } from './apRssi'
 import { leastSquares, rssiFit, weightedCentroid, type BeaconObservation, type BeaconRange } from './estimators'
-import { voteFloor } from './floorVote'
+import { voteFloor, voteFloorWithShare } from './floorVote'
 import { distanceToRssi, rssiToDistance } from './pathLoss'
 import { MockBleScanner } from './scanner'
 
@@ -240,5 +240,18 @@ describe('BleProvider', () => {
     provider.onStatus((s) => statuses.push(s))
     await provider.start(sampleVenue)
     expect(statuses.at(-1)).toMatchObject({ provider: 'ble', state: 'permission-denied' })
+  })
+})
+
+describe('floor vote with floor margins', () => {
+  it('ignores a beacon heard about as loudly from both floors, unless nothing else is heard', () => {
+    const readings = [
+      { floorId: 'spn1-l2', rssi: -58, floorMarginDb: 1 },
+      { floorId: 'spn1-l1', rssi: -70, floorMarginDb: 20 },
+      { floorId: 'spn1-l1', rssi: -74 }
+    ]
+    expect(voteFloorWithShare(readings)!.floorId).toBe('spn1-l1')
+    expect(voteFloorWithShare(readings, 4, -Infinity)!.floorId).toBe('spn1-l2')
+    expect(voteFloorWithShare([readings[0]!])!.floorId).toBe('spn1-l2')
   })
 })

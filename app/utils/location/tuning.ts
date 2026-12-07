@@ -18,14 +18,21 @@ export interface LocationTuning {
   bleDelay: boolean
   /** Don't slide or step the shown dot through walls */
   wallAware: boolean
+  /**
+   * Floor changes need the barometer: after the first 2 minutes, beacons alone can't move the floor, and beacons heard
+   * about as well from both floors don't vote
+   */
+  strictFloor: boolean
 }
 
 export const ALL_FIXES_ON: LocationTuning = {
   glide: true, stickyRoute: true, slideCap: true, bleOutliers: true,
-  learnErrors: true, hallwayHint: true, bleDelay: true, wallAware: true
+  learnErrors: true, hallwayHint: true, bleDelay: true, wallAware: true,
+  strictFloor: true
 }
 
 export const ALL_FIXES_OFF: LocationTuning = {
   glide: false, stickyRoute: false, slideCap: false, bleOutliers: false,
-  learnErrors: false, hallwayHint: false, bleDelay: false, wallAware: false
+  learnErrors: false, hallwayHint: false, bleDelay: false, wallAware: false,
+  strictFloor: false
 }
