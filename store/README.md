@@ -134,3 +134,50 @@ The attached video shows the app in use inside the building.
 `https://utdallasepics.github.io/IndoorNav/`, a repo admin turns on GitHub Pages: Settings → Pages → Deploy from a
 branch → `main`, folder `/docs`. Pages is free for public repos. Pages serves `main`, so the pages go live once
 `fall26` is merged there.
+
+# Google Play listing (Android)
+
+Package name `edu.utdallas.epics.indoornav`. Name, description, privacy policy URL and support URL are the same as
+the App Store's above.
+
+| Field | Value |
+| --- | --- |
+| App name (30) | `UTD Indoor Navigation` |
+| Short description (80) | `Room-to-room directions inside Synergy Park North at UT Dallas.` |
+| Full description (4000) | The App Store description above |
+| App or game / price | App, Free |
+| Category | Maps & Navigation |
+| Contact email | **(you)** |
+| App icon (512 × 512) | `play/icon-512.png` |
+| Feature graphic (1024 × 500) | `play/feature-graphic.png` |
+| Phone screenshots (2–8) | `play/screenshots/`, in order (1080 × 2400, Pixel 7-size emulator) |
+| Countries | United States |
+
+## App content declarations
+- Privacy policy: `https://utdallasepics.github.io/IndoorNav/privacy.html`
+- Ads: **No**. App access: **all functionality available without special access**.
+- Content rating questionnaire: category "All other app types", answer **No** to everything.
+- Target audience: **18 and over**.
+- Data safety: collects or shares user data? **No** (everything is processed on the device, C02).
+- Government app: confirm with NPTS before answering. Financial features and health: **none**.
+
+## Signing and building
+1. Once, create the upload key outside the repo and keep it and its password somewhere the team won't lose them
+   (Play App Signing holds the real signing key, but replacing a lost upload key takes a support request):
+   ```bash
+   keytool -genkeypair -v -keystore ~/indoornav-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. Create `android/keystore.properties` (gitignored) with `storeFile` (absolute path), `storePassword`,
+   `keyAlias=upload` and `keyPassword`.
+3. Build with both debug flags off (needs JDK 21 and Android SDK 36):
+   ```bash
+   export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+   export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+   NUXT_PUBLIC_LOCATION_DIAGNOSTICS=false NUXT_PUBLIC_LOCATION_DEBUG_LOG=false pnpm cap:sync
+   cd android && ./gradlew bundleRelease
+   ```
+   Upload `android/app/build/outputs/bundle/release/app-release.aab`.
+4. Raise `versionCode` in `android/app/build.gradle` for every later upload.
+
+Personal developer accounts created after November 13, 2023 must run a closed test with 12 testers for 14 days before
+production. Publishing under an organization account avoids that.
