@@ -2,10 +2,6 @@
 // The engine and BLE provider read this object on every input, so changing a field takes effect straight away.
 
 export interface LocationTuning {
-  /** Map: move the dot smoothly between updates */
-  glide: boolean
-  /** Map: snap to the route with memory (no hopping on and off the line, or between its legs) */
-  stickyRoute: boolean
   /** Cap how fast the dot slides to a correction; hide and show it instead of a very long slide */
   slideCap: boolean
   /** Fit BLE with tight outlier limits, then widen the finished error ellipse (off = extraSigmaDb 8 in the fit) */
@@ -32,13 +28,13 @@ export interface LocationTuning {
 }
 
 export const ALL_FIXES_ON: LocationTuning = {
-  glide: true, stickyRoute: true, slideCap: true, bleOutliers: true,
+  slideCap: true, bleOutliers: true,
   learnErrors: true, hallwayHint: true, bleDelay: true, wallAware: true,
   floorLock: true, strictFloor: true, catchUp: true, hallwayBias: true
 }
 
 export const ALL_FIXES_OFF: LocationTuning = {
-  glide: false, stickyRoute: false, slideCap: false, bleOutliers: false,
+  slideCap: false, bleOutliers: false,
   learnErrors: false, hallwayHint: false, bleDelay: false, wallAware: false,
   floorLock: false, strictFloor: false, catchUp: false, hallwayBias: false
 }
