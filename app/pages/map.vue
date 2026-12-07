@@ -285,7 +285,7 @@
       <template v-else> <!-- destination search -->
         <div class="sheet-header">
           <h2>Enter Destination</h2>
-          <span class="building-tag">in</span>
+          <span class="building-tag">SPN1</span>
         </div>
         <p class="sheet-hint">
           <template v-if="manualLocation">
