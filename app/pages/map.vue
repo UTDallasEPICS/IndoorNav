@@ -132,10 +132,10 @@
 
       <!-- "You are here": white disc, green accuracy circle, arrow. One element, so the three always move together -->
       <div
-        v-if="ready && step !== 'pick' && arrowLocation?.floor === mapFloor"
+        v-if="ready && step !== 'pick' && shownArrow?.floor === mapFloor"
         class="location-marker"
-        :class="{ shown: viewReady }"
-        :style="{ transform: `translate(${toScreenX(arrowLocation.x)}px, ${toScreenY(arrowLocation.y)}px)` }"
+        :class="{ shown: viewReady, fading: arrowFading }"
+        :style="{ transform: `translate(${toScreenX(shownArrow.x)}px, ${toScreenY(shownArrow.y)}px)` }"
       > <!-- last thing in the map, so it's drawn over the map, route line and pins; the legend, banner and sheet sit outside <main> and stay over it -->
         <div class="marker-disc" /> <!-- bottom: white disc, so the marker stands out on any part of the map -->
         <div class="marker-accuracy" :style="{ width: `${accuracySize}px`, height: `${accuracySize}px` }" /> <!-- middle: see-through green circle; you're probably inside it -->
@@ -354,7 +354,9 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { loadRouteGrid } from '~/utils/route-between'
 import { resolveLegend, legendRows } from '~/utils/legend'
-import { buildDirections, enclosingRoom, locateOnRoute, instructionAt, OFF_ROUTE_M, NOW_M } from '~/utils/directions'
+import { buildDirections, enclosingRoom, locateOnRoute, instructionAt, NOW_M } from '~/utils/directions'
+import { createRouteTracker } from '~/utils/route-tracker'
+import { useGlide } from '~/composables/useGlide'
 
 // Core module (composables/useNavigation.ts): live location from the location module, and A* routes on the device
 const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion, markCheckpoint } = useNavigation()
@@ -451,15 +453,24 @@ const accuracySize = computed(() => // green circle's width in px: the accuracy 
   manualLocation.value ? MARKER_DISC : Math.max(accuracyRadius.value * 2, MARKER_DISC) // a hand-set location is exact, so just the disc's size
 )
 
-const arrowLocation = computed(() => { // where the arrow is drawn: on the route line while navigating, else userLocation
+// Whether the arrow sits on the route line: set from routePosition below, with memory (utils/route-tracker.ts), so a
+// position hovering around one cutoff doesn't make the arrow hop on and off the line
+const routeTracker = createRouteTracker()
+const onRouteLine = ref(false)
+
+const arrowLocation = computed(() => { // where the arrow belongs: on the route line while navigating, else userLocation
   const fix = locationFix.value
   const onRoute = routePosition.value // your place on the route (Turn-by-turn directions below), the same one the banner uses
-  if (manualLocation.value || !fix || !onRoute) return userLocation.value // only the live location snaps; a hand-set one is exact
-  if (onRoute.offRouteM > OFF_ROUTE_M) return fix // off route: show the real position
+  if (manualLocation.value) return { ...manualLocation.value, manual: true } // a hand-set location is exact: it doesn't snap or glide
+  if (!fix || !onRoute || !onRouteLine.value) return fix // off route: show the real position
   return { ...fix, x: onRoute.x, y: onRoute.y } // same fix (floor, heading...), moved onto the line
 })
 
 const ready = computed(() => imageWidth.value > 0 && rooms.value.length > 0) // map image and rooms both loaded
+
+// Where the arrow is drawn this frame: it slides to each new position instead of popping there (composables/useGlide.ts).
+// Only once the map is ready: before then arrowLocation can't be worked out (routePosition is declared further down).
+const { shown: shownArrow, fading: arrowFading } = useGlide(computed(() => ready.value ? arrowLocation.value : null), () => true)
 
 // True once the map has been positioned; until then it's hidden so the
 // unpositioned (full-size) image never flashes on screen
@@ -569,7 +580,7 @@ function goToMyLocation() {
 }
 
 // Keep the arrow centred as live fixes come in, until the user drags the map away
-watch(() => ready.value && arrowLocation.value, point => { // the arrow, so the view follows it along the route
+watch(() => ready.value && shownArrow.value, point => { // the arrow as drawn, so the view moves with it along the route
   if (!point || !following.value || step.value === 'pick' || isPanning.value) return
   followPoint(point) // chase, not flyTo: fixes arrive many times a second and a restarted flyTo never gets going
 })
@@ -1034,6 +1045,11 @@ watch([userLocation, directions], ([here, steps], [, oldSteps] = []) => { // = [
   const previous = steps === oldSteps ? routePosition.value : null // a new route: look along all of it
   routePosition.value = locateOnRoute(steps, here, previous)
 }, { immediate: true })
+watch(routePosition, onRoute => { // once per update, so the tracker's clock runs on the fixes' own times
+  if (!onRoute) { routeTracker.reset(); onRouteLine.value = false; return }
+  onRouteLine.value = routeTracker.update(onRoute.offRouteM, userLocation.value?.timestamp ?? Date.now())
+})
+watch(route, () => routeTracker.reset(), { flush: 'sync' }) // a new route starts off the line until you're near it
 
 // What to tell you now (utils/directions.ts): from your place on the route and the way you're facing. Without a
 // location on the route's floor, from the start of the route.
@@ -1183,6 +1199,11 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 .location-marker.shown,
 .start-pin.shown {
   opacity: 1;
+}
+
+.location-marker.fading { /* hidden for a moment while the dot is moved somewhere far, rather than slid there */
+  opacity: 0;
+  transition-duration: 0.16s; /* FADE_MS in useGlide.ts */
 }
 
 .legend-areas {
