@@ -11,7 +11,7 @@ import { createFileDebugLog, type FileDebugLog } from '~/utils/location/debug/ca
 import { makeCheckpoint, type Checkpoint, type MapSpot } from '~/utils/location/debug/checkpoints'
 import { DiagnosticsCollector, teeDebugLog } from '~/utils/location/debug/diagnostics'
 import { ALL_FIXES_ON, type LocationTuning } from '~/utils/location/tuning'
-import { clearOpenAreas, openAreaOutlines, type RoomRecord } from '~/utils/location/fusion/openAreas'
+import { locationWallGrid, type RoomRecord } from '~/utils/location/fusion/openAreas'
 import { createDeviceLocationService, requestMotionPermission, spnVenue, withFloorGrids, withStoredBeacons, withStoredFloors, type BarometerReading, type LocationService, type MapPosition, type ProviderStatus } from '~/utils/location/LocationService'
 import { loadRouteGrid, routeBetween } from '~/utils/route-between'
 
@@ -275,7 +275,10 @@ export function useNavigation() {
   }
 }
 
-/** A floor's route grid for the location dot: the routing grid with open-plan rooms (OPEN_AREA_NAMES) cleared. */
+/**
+ * A floor's route grid for the location dot: the routing grid with open-plan rooms (OPEN_AREA_NAMES) and the open
+ * atrium floor (Floor.floorOnlyAreas) cleared of furniture.
+ */
 async function loadWallGrid(floor: number) {
   const bounds = GRID_BOUNDS[floor as keyof typeof GRID_BOUNDS]
   const grid = await loadRouteGrid(floor)
@@ -285,9 +288,10 @@ async function loadWallGrid(floor: number) {
   } catch (err) {
     console.warn(`Level ${floor} rooms didn't load, so its open offices keep their furniture as walls:`, err)
   }
-  const { outlines, missing } = openAreaOutlines(rooms, OPEN_AREA_NAMES)
-  if (missing.length) console.warn(`Level ${floor} open areas without an outline (furniture kept as walls): ${missing.join(', ')}`)
-  return [floor, { grid: outlines.length ? clearOpenAreas(grid, bounds, outlines) : grid, bounds }] as const
+  const floorOnly = spnVenue.buildings.flatMap(b => b.floors).find(f => f.level === floor)?.floorOnlyAreas ?? []
+  const wall = locationWallGrid(grid, bounds, rooms, floorOnly, OPEN_AREA_NAMES)
+  if (wall.missing.length) console.warn(`Level ${floor} open areas without an outline (furniture kept as walls): ${wall.missing.join(', ')}`)
+  return [floor, { grid: wall.grid, bounds }] as const
 }
 
 /** Whether this build records the location debug log (nuxt.config.ts: runtimeConfig.public.locationDebugLog) */

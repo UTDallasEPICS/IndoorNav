@@ -62,8 +62,8 @@ export class BarometerProvider {
   }
 
   /** The floor a BLE fix should use, given the BLE vote: the barometer's, or null to use the vote */
-  chooseFloor(vote: FloorVote | null, timestamp: number): string | null {
-    const floorId = this.tracker.chooseFloor(vote, timestamp)
+  chooseFloor(vote: FloorVote | null, timestamp: number, lockedFloorId: string | null = null): string | null {
+    const floorId = this.tracker.chooseFloor(vote, timestamp, lockedFloorId)
     this.emitReading(timestamp)
     return floorId
   }

@@ -124,6 +124,8 @@ export class LocationService {
       barometer: this.barometer !== null
     })
     const fusion = new FusionEngine(venue, this.fusionOptions, debug)
+    // The floor lock (floorOnlyAreas.ts) needs to know where the user is
+    for (const provider of this.providers) if (provider instanceof BleProvider) provider.setPositionSource(() => fusion.position())
     this.venue = venue
     const index = indexVenue(venue)
     this.fusion = fusion
@@ -241,6 +243,6 @@ export function createDeviceLocationService(options: {
   if (options.gps ?? true) providers.push(new GpsProvider(new CapacitorGpsSource()))
   const motion = options.pdr === false ? undefined : new PdrProvider(new CapacitorMotionSource(), options.pdr)
   const barometer = options.barometer === false ? undefined : new BarometerProvider(new CapacitorPressureSource(), options.barometer)
-  if (barometer) ble.setFloorSelector((vote, timestamp) => barometer.chooseFloor(vote, timestamp))
+  if (barometer) ble.setFloorSelector((vote, timestamp, locked) => barometer.chooseFloor(vote, timestamp, locked))
   return new LocationService({ providers, motion, barometer, fusion: options.fusion, debugLog: options.debugLog })
 }

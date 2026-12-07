@@ -46,6 +46,7 @@ const FIXES = [
   ['hallwayHint', 'Hallway direction hint'],
   ['bleDelay', 'Allow for BLE delay'],
   ['wallAware', 'Keep dot out of walls'],
+  ['floorLock', 'Atrium + 1.1A are level 1 only'],
   ['strictFloor', 'Floor changes need the barometer']
 ]
 

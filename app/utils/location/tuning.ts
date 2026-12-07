@@ -18,6 +18,8 @@ export interface LocationTuning {
   bleDelay: boolean
   /** Don't slide or step the shown dot through walls */
   wallAware: boolean
+  /** Under an opening in the floor above (SPN1's atrium, 1.1A), the user is on the floor below (floorOnlyAreas.ts) */
+  floorLock: boolean
   /**
    * Floor changes need the barometer: after the first 2 minutes, beacons alone can't move the floor, and beacons heard
    * about as well from both floors don't vote
@@ -28,11 +30,11 @@ export interface LocationTuning {
 export const ALL_FIXES_ON: LocationTuning = {
   glide: true, stickyRoute: true, slideCap: true, bleOutliers: true,
   learnErrors: true, hallwayHint: true, bleDelay: true, wallAware: true,
-  strictFloor: true
+  floorLock: true, strictFloor: true
 }
 
 export const ALL_FIXES_OFF: LocationTuning = {
   glide: false, stickyRoute: false, slideCap: false, bleOutliers: false,
   learnErrors: false, hallwayHint: false, bleDelay: false, wallAware: false,
-  strictFloor: false
+  floorLock: false, strictFloor: false
 }

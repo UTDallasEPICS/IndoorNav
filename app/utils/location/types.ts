@@ -136,6 +136,11 @@ export interface Floor {
    * Needs `plan`. Floors without it aren't constrained.
    */
   walkGrid?: FloorGrid
+  /**
+   * Areas where a user can only be on this floor: under an opening in the floor above (an atrium). Polygons in this
+   * floor's map fractions (0–1, from the top-left). See fusion/floorOnlyAreas.ts.
+   */
+  floorOnlyAreas?: Array<Array<[number, number]>>
 }
 
 /** A floor's route grid (public/data/SPN*.txt) and where it sits on the floor's map. */

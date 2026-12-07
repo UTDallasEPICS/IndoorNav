@@ -155,9 +155,15 @@ export class BarometerFloorTracker {
   /**
    * The floor for a BLE fix: the barometer's, or null to use the BLE vote (not anchored yet, barometer silent,
    * or the vote is for another building). Also takes the vote in, to anchor and correct the barometer.
+   * `lockedFloorId`: the user is somewhere only that floor has (floorOnlyAreas.ts): the barometer anchors to it.
    */
-  chooseFloor(vote: FloorVote | null, timestamp: number): string | null {
+  chooseFloor(vote: FloorVote | null, timestamp: number, lockedFloorId: string | null = null): string | null {
     this.vote = vote
+    if (lockedFloorId !== null && this.index && this.altitude !== null && timestamp - this.lastPressureTime <= this.options.staleAfterMs) {
+      if (lockedFloorId !== this.floorId || this.offset === null) this.anchor(lockedFloorId, timestamp)
+      this.run = null
+      return this.floorId
+    }
     const confident = vote !== null && vote.share >= this.options.minVoteShare
     if (!confident) this.run = null
     else if (this.run?.floorId !== vote.floorId) this.run = { floorId: vote.floorId, since: timestamp }

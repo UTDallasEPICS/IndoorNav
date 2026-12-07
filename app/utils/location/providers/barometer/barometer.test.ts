@@ -248,6 +248,20 @@ describe('BarometerFloorTracker with tuning.strictFloor', () => {
     const { floors } = run({ seconds: 300, height: (t) => ramp(t, 200_000, 20_000, 0, 4.27), vote: flatThenLevel2(205) })
     expect(floors.at(-1)).toBe(L2)
   })
+
+  it('a floor lock anchors the barometer to that floor', () => {
+    const tracker = new BarometerFloorTracker()
+    tracker.setVenue(indexVenue(spnVenue))
+    for (let t = 0; t <= 10_000; t += 1000) {
+      tracker.addPressure(pressureAt(0), t)
+      tracker.chooseFloor(vote(L2), t)
+    }
+    expect(tracker.state.floorId).toBe(L2)
+    tracker.addPressure(pressureAt(0), 11_000)
+    expect(tracker.chooseFloor(vote(L2), 11_000, L1)).toBe(L1)
+    tracker.addPressure(pressureAt(0), 12_000)
+    expect(tracker.chooseFloor(vote(L2), 12_000)).toBe(L1) // stays: the barometer saw no climb since
+  })
 })
 
 describe('BarometerProvider', () => {

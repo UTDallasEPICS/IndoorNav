@@ -23,6 +23,7 @@ import { ConstantVelocityKalman, DEFAULT_KALMAN, type KalmanOptions } from './ka
 import { DEFAULT_PARTICLE_FILTER, ParticleFilter, type ParticleFilterOptions } from './particleFilter'
 import { DEFAULT_STEP_KALMAN, StepKalman, type StepFilter, type StepKalmanOptions } from './stepKalman'
 import { createWalkableMap, type WalkableMap } from './walkableMap'
+import { createFloorOnlyAreas, type FloorOnlyAreas } from './floorOnlyAreas'
 
 /** Steps kept for carrying BLE fixes forward (ms): longer than the BLE window */
 const RECENT_STEPS_MS = 6000
@@ -90,6 +91,7 @@ export class FusionEngine {
   private deadReckoningExpired = false
   private display: DisplayTrack
   private walls: WalkableMap
+  private floorOnly: FloorOnlyAreas
   /** Recent steps as the filter took them, to carry a BLE fix forward from when its packets arrived */
   private recentSteps: Array<{ timestamp: number, e: number, n: number, headingDeg: number | null }> = []
   private detector: IndoorOutdoorDetector
@@ -106,6 +108,7 @@ export class FusionEngine {
     this.filter = new ConstantVelocityKalman(this.options.kalman)
     const walls = createWalkableMap(venue)
     this.walls = walls
+    this.floorOnly = createFloorOnlyAreas(venue)
     this.display = new DisplayTrack(walls, { ...DEFAULT_DISPLAY_TRACK, blendMs: this.options.correctionBlendMs })
     const anyGrid = [...this.index.floors.keys()].some((id) => walls.hasFloor(id))
     const kind = this.options.stepFilterKind
@@ -119,6 +122,12 @@ export class FusionEngine {
       options: this.options
     })
     this.detector = new IndoorOutdoorDetector(this.index.footprints, this.options.indoorOutdoor)
+  }
+
+  /** The current position estimate (step filter while it runs, else the BLE/GPS smoother), on any floor; null before the first fix */
+  position(): { e: number, n: number } | null {
+    const s = (this.motion && this.stepFilter.state()) || this.filter.state()
+    return s ? { e: s.e, n: s.n } : null
   }
 
   onFix(listener: (fix: LocationFix) => void) { return this.fixes.on(listener) }
@@ -217,6 +226,8 @@ export class FusionEngine {
       r.headingDeg !== null && step.timestamp - r.timestamp < 3500 && Math.abs(angleDiff(heading, r.headingDeg)) < 15)
     if (!straight) return heading
     const at = this.stepFilter.state()!
+    // An open space under an atrium has walls around it but no hallway direction
+    if (this.floorOnly.floorAt(at.e, at.n, 0) !== null) return heading
     const axis = hallwayAxis(this.walls, this.floorId, at.e, at.n)
     if (axis === null) return heading
     const learns = this.options.tuning.learnErrors && this.stepFilter.observeHeadingError !== undefined

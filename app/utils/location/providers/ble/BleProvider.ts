@@ -13,6 +13,7 @@ import { ALL_FIXES_ON, type LocationTuning } from '../../tuning'
 import { DEFAULT_MIN_FLOOR_MARGIN_DB, voteFloorWithShare, type FloorVote } from './floorVote'
 import { rssiToDistance } from './pathLoss'
 import type { BeaconAdvert, BleScanner } from './scanner'
+import { createFloorOnlyAreas, type FloorOnlyAreas } from '../../fusion/floorOnlyAreas'
 
 export interface BleProviderOptions {
   estimator: EstimatorName
@@ -74,7 +75,18 @@ export const DEFAULT_BLE_OPTIONS: BleProviderOptions = {
  * The barometer uses this: it anchors to confident votes, then keeps the floor steady when beacons from the floor
  * above or below bleed through.
  */
-export type FloorSelector = (vote: FloorVote | null, timestamp: number) => string | null
+export type FloorSelector = (vote: FloorVote | null, timestamp: number, lockedFloorId: string | null) => string | null
+
+/** Where the user is now (fused), on any floor, or null if unknown: for the floor lock (floorOnlyAreas.ts) */
+export type PositionSource = () => { e: number, n: number } | null
+
+/** One AP as heard over the RSSI window, as the fix is computed from it */
+export interface ApReading {
+  beaconId: string
+  rssi: number
+  /** Average arrival time of the packets behind `rssi` */
+  meanTime: number
+}
 
 export class BleProvider implements LocationProvider {
   readonly id = 'ble' as const
@@ -89,6 +101,8 @@ export class BleProvider implements LocationProvider {
   private lastFixTime = -Infinity
   private firstAdvertTime: number | null = null
   private floorSelector: FloorSelector | null = null
+  private positionSource: PositionSource | null = null
+  private floorOnly: FloorOnlyAreas | null = null
 
   constructor(private scanner: BleScanner, options: Partial<BleProviderOptions> = {}, private debug: DebugLog = NO_DEBUG_LOG) {
     this.options = { ...DEFAULT_BLE_OPTIONS, ...options, deviceOffset: { ...DEFAULT_BLE_OPTIONS.deviceOffset, ...options.deviceOffset } }
@@ -104,8 +118,17 @@ export class BleProvider implements LocationProvider {
     this.floorSelector = selector
   }
 
+  /**
+   * Where the user is (the fused position). With tuning.floorLock, a position well inside a floor-only area (under an
+   * opening in the floor above) puts the fix on that floor, and the floor selector is told so.
+   */
+  setPositionSource(source: PositionSource | null) {
+    this.positionSource = source
+  }
+
   async start(venue: VenueConfig) {
     this.index = indexVenue(venue)
+    this.floorOnly = createFloorOnlyAreas(venue)
     this.bank.clear()
     this.lastFixTime = -Infinity
     this.firstAdvertTime = null
@@ -146,13 +169,26 @@ export class BleProvider implements LocationProvider {
   }
 
   private computeFix(now: number): LocationFix | null {
+    return this.fixFromReadings(this.bank.readings(now), now)
+  }
+
+  /** The fix for one RSSI window's per-AP readings (also used to replay recorded walks) */
+  fixFromReadings(apReadings: ApReading[], now: number): LocationFix | null {
     const index = this.index!
-    const readings = this.bank.readings(now).map((r) => ({ ...r, beacon: index.beacons.get(r.beaconId)! }))
+    const readings = apReadings.flatMap((r) => {
+      const beacon = index.beacons.get(r.beaconId)
+      return beacon ? [{ ...r, beacon }] : []
+    })
+    const tuning = this.options.tuning
     const vote = voteFloorWithShare(
       readings.map((r) => ({ floorId: r.beacon.floorId, rssi: r.rssi, floorMarginDb: r.beacon.floorMarginDb })),
-      this.options.floorVoteTopN, this.options.tuning.strictFloor ? this.options.floorVoteMinMarginDb : -Infinity
+      this.options.floorVoteTopN, tuning.strictFloor ? this.options.floorVoteMinMarginDb : -Infinity
     )
-    const floorId = this.floorSelector?.(vote, now) ?? vote?.floorId ?? null
+    const at = tuning.floorLock && this.floorOnly?.any ? this.positionSource?.() ?? null : null
+    const locked = at ? this.floorOnly!.floorAt(at.e, at.n) : null
+    const selected = this.floorSelector?.(vote, now, locked) ?? null
+    const floorId = locked ?? selected ?? vote?.floorId ?? null
+    if (locked && locked !== (selected ?? vote?.floorId)) this.debug.log('ble.floorLock', { timestamp: now, floorId: locked, vote, selected })
     const floorInfo = floorId ? index.floors.get(floorId) : undefined
     if (this.debug.enabled) {
       // What this fix is computed from: one RSSI per AP (strongest beam, as the survey measured), before the

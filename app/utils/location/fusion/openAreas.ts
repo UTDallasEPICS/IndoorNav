@@ -99,3 +99,20 @@ function distanceToEdges(poly: ReadonlyArray<readonly [number, number]>, x: numb
   }
   return best
 }
+
+/**
+ * The route grid as the location dot uses it: open-plan rooms (`names`) and the floor's floor-only areas (open
+ * atrium floor, Floor.floorOnlyAreas) cleared of the furniture the grid draws there, keeping the walls along their
+ * outlines. Routing keeps the full grid. Also returns the open-plan rooms without an outline (not cleared).
+ */
+export function locationWallGrid(
+  grid: Pick<FloorGrid, 'rows' | 'cols' | 'walls'>,
+  bounds: FloorGrid['bounds'],
+  rooms: RoomRecord[],
+  floorOnlyAreas: MapPolygon[] = [],
+  names: string[] = DEFAULT_OPEN_AREA_NAMES
+) {
+  const { outlines, missing } = openAreaOutlines(rooms, names)
+  const areas = [...outlines, ...floorOnlyAreas]
+  return { grid: areas.length ? clearOpenAreas(grid, bounds, areas) : grid, missing }
+}
