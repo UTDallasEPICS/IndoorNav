@@ -38,7 +38,7 @@ export function spnLevel1(): { venue: VenueConfig, grid: Grid } {
     fitRmseDb: b.fit_rmse_db ?? null,
     sigmaMajorM: b.sigma_major_m ?? null
   }))
-  const grid = parseGrid(readFileSync('public/data/SPN.txt', 'utf8'))
+  const grid = parseGrid(readFileSync('public/data/SPN-level1.txt', 'utf8'))
   const venue = withFloorGrids(withStoredBeacons(spnVenue, rows), { 1: { grid, bounds: GRID_BOUNDS[1] } })
   cached = { venue, grid }
   return cached
