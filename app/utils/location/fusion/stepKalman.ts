@@ -10,6 +10,7 @@
 // - A BLE fix far outside the filter's uncertainty (multipath, a body in the way) is dropped. If several in a row
 //   are dropped, the filter assumes it's the one that's lost and restarts at their average.
 
+import { DisagreementMonitor } from './disagreement'
 import { NO_DEBUG_LOG, type DebugLog } from '../debug/debugLog'
 
 /** East/north covariance (m^2) */
@@ -36,6 +37,8 @@ export interface StepFilter {
   observeHeadingError?(errorDeg: number, sigmaDeg: number): void
   /** What has been learned: degrees to add to the compass, and the factor on step lengths */
   learned?(): { headingBiasDeg: number, stepScale: number }
+  /** Turns loosening on when BLE keeps disagreeing in one direction (disagreement.ts) on or off */
+  setCatchUp?(on: boolean): void
 }
 
 export interface StepKalmanOptions {
@@ -97,6 +100,8 @@ export class StepKalman implements StepFilter {
   private moving = false
   private learning = false
   private rejected: Array<{ e: number, n: number, r: number }> = []
+  private catchUp = false
+  private disagreement = new DisagreementMonitor()
 
   constructor(private options: StepKalmanOptions = DEFAULT_STEP_KALMAN, private debug: DebugLog = NO_DEBUG_LOG) {}
 
@@ -211,6 +216,11 @@ export class StepKalman implements StepFilter {
   }
 
   /** `covariance` (east/north, m^2) replaces the round `accuracyM` circle when the fix has an error ellipse. */
+  setCatchUp(on: boolean) {
+    this.catchUp = on
+    if (!on) this.disagreement.reset()
+  }
+
   update(e: number, n: number, accuracyM: number, timestamp: number, covariance?: { ee: number, en: number, nn: number }) {
     const scale = this.moving ? 1 : this.options.stationaryMeasurementScale
     const r = (accuracyM * accuracyM) / 2 * scale
@@ -243,6 +253,17 @@ export class StepKalman implements StepFilter {
       return
     }
     this.rejected = []
+    if (this.catchUp) {
+      const off = this.disagreement.add(timestamp, de, dn, { ee: see, en: sen, nn: snn })
+      if (off) {
+        // Widen the position so this and the next fixes can pull it over
+        const v = (off.offsetM / 2) ** 2
+        P[0]![0]! += v
+        P[1]![1]! += v
+        this.debug.log('kf.catchUp', { timestamp, offsetE: off.de, offsetN: off.dn, offsetM: off.offsetM })
+        return this.update(e, n, accuracyM, timestamp, covariance)
+      }
+    }
 
     // K = P S^-1
     const ie = snn / det, ien = -sen / det, inn = see / det
@@ -274,6 +295,7 @@ export class StepKalman implements StepFilter {
   reset() {
     this.lastTimestamp = null
     this.rejected = []
+    this.disagreement.reset()
     this.forget()
   }
 

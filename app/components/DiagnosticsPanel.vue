@@ -47,7 +47,8 @@ const FIXES = [
   ['bleDelay', 'Allow for BLE delay'],
   ['wallAware', 'Keep dot out of walls'],
   ['floorLock', 'Atrium + 1.1A are level 1 only'],
-  ['strictFloor', 'Floor changes need the barometer']
+  ['strictFloor', 'Floor changes need the barometer'],
+  ['catchUp', 'Catch up when beacons disagree']
 ]
 
 // A plain copy a few times a second: the numbers change far more often than anyone can read

@@ -14,6 +14,7 @@
 // (e.g. walled into the wrong room) and restarts around them. A wall missing a door on the map slows the dot down
 // rather than stopping it: the particles that cross are only down-weighted.
 
+import { DisagreementMonitor, type DisagreementOptions } from './disagreement'
 import { NO_DEBUG_LOG, type DebugLog } from '../debug/debugLog'
 import { createRng, type Rng } from '../random'
 import type { StepFilter, StepFilterCovariance } from './stepKalman'
@@ -49,6 +50,13 @@ export interface ParticleFilterOptions {
   minSeedAccuracyM: number
   /** Random seed, so runs are repeatable */
   seed: number
+  /** When BLE keeps disagreeing (tuning.catchUp): what counts as disagreeing */
+  disagreement: Partial<DisagreementOptions>
+  /** ...then the cloud moves this share of the average miss toward BLE... */
+  catchUpShift: number
+  /** ...and spreads out by this share of it (1 sigma), at most catchUpMaxSpreadM */
+  catchUpSpread: number
+  catchUpMaxSpreadM: number
 }
 
 export const DEFAULT_PARTICLE_FILTER: ParticleFilterOptions = {
@@ -63,7 +71,11 @@ export const DEFAULT_PARTICLE_FILTER: ParticleFilterOptions = {
   relocalizeAfter: 4,
   maxGapMs: 10000,
   minSeedAccuracyM: 4,
-  seed: 1
+  seed: 1,
+  disagreement: {},
+  catchUpShift: 0,
+  catchUpSpread: 0.5,
+  catchUpMaxSpreadM: 4
 }
 
 const RAD = Math.PI / 180
@@ -84,6 +96,8 @@ export class ParticleFilter implements StepFilter {
   private lastEss = 0
   /** Cloud mean of the last wall snap logged, so repeated state() calls log it once */
   private lastSnapKey = ''
+  private catchUp = false
+  private disagreement: DisagreementMonitor
 
   constructor(private map: WalkableMap, options: Partial<ParticleFilterOptions> = {}, private debug: DebugLog = NO_DEBUG_LOG) {
     this.options = { ...DEFAULT_PARTICLE_FILTER, ...options }
@@ -92,6 +106,7 @@ export class ParticleFilter implements StepFilter {
     this.pe = new Float64Array(this.n)
     this.pn = new Float64Array(this.n)
     this.weight = new Float64Array(this.n)
+    this.disagreement = new DisagreementMonitor(this.options.disagreement)
   }
 
   /** Which floor's walls apply. A change scatters the cloud onto open floor of the new floor. */
@@ -108,6 +123,11 @@ export class ParticleFilter implements StepFilter {
   seed(e: number, n: number, accuracyM: number, timestamp: number) {
     const a = Math.max(accuracyM, this.options.minSeedAccuracyM)
     this.scatter(e, n, { ee: a * a / 2, en: 0, nn: a * a / 2 }, timestamp)
+  }
+
+  setCatchUp(on: boolean) {
+    this.catchUp = on
+    if (!on) this.disagreement.reset()
   }
 
   setMoving(moving: boolean) {
@@ -184,6 +204,16 @@ export class ParticleFilter implements StepFilter {
       return
     }
     this.rejected = []
+    const o = this.options
+    if (this.catchUp) {
+      const off = this.disagreement.add(timestamp, de, dn, { ee: see, en: sen, nn: snn })
+      if (off) {
+        // The cloud is confidently in the wrong place: spread it out (on open floor) so this and the next fixes pull it over
+        if (o.catchUpShift > 0) this.shift(off.de * o.catchUpShift, off.dn * o.catchUpShift)
+        this.diffuse(Math.min(off.offsetM * o.catchUpSpread, o.catchUpMaxSpreadM))
+        this.debug.log('pf.catchUp', { timestamp, offsetE: off.de, offsetN: off.dn, offsetM: off.offsetM })
+      }
+    }
 
     const rdet = cov.ee * cov.nn - cov.en * cov.en
     const iee = cov.nn / rdet
@@ -239,11 +269,39 @@ export class ParticleFilter implements StepFilter {
     this.live = false
     this.lastTimestamp = null
     this.rejected = []
+    this.disagreement.reset()
   }
 
   /** Copies of the particles (for tests and debug drawing) */
   particles() {
     return Array.from({ length: this.live ? this.n : 0 }, (_, i) => ({ e: this.pe[i]!, n: this.pn[i]!, weight: this.weight[i]! }))
+  }
+
+  /** Moves every particle by (de, dn), where it can walk there without crossing a wall */
+  private shift(de: number, dn: number) {
+    for (let i = 0; i < this.n; i++) {
+      const from = { e: this.pe[i]!, n: this.pn[i]! }
+      const to = { e: from.e + de, n: from.n + dn }
+      if (this.map.canWalk(this.floorId, from, to)) {
+        this.pe[i] = to.e
+        this.pn[i] = to.n
+      }
+    }
+  }
+
+  /** Moves every particle by a random offset (1 sigma, m), where it can walk there without crossing a wall */
+  private diffuse(sigmaM: number) {
+    for (let i = 0; i < this.n; i++) {
+      const from = { e: this.pe[i]!, n: this.pn[i]! }
+      for (let tries = 0; tries < 5; tries++) {
+        const to = { e: from.e + this.rng.gaussian() * sigmaM, n: from.n + this.rng.gaussian() * sigmaM }
+        if (this.map.canWalk(this.floorId, from, to)) {
+          this.pe[i] = to.e
+          this.pn[i] = to.n
+          break
+        }
+      }
+    }
   }
 
   /** Spreads the particles over a Gaussian around (e, n), on open floor where possible. */

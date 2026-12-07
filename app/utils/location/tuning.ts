@@ -25,16 +25,18 @@ export interface LocationTuning {
    * about as well from both floors don't vote
    */
   strictFloor: boolean
+  /** When beacons keep disagreeing with the dot, loosen it so it catches up instead of jumping later */
+  catchUp: boolean
 }
 
 export const ALL_FIXES_ON: LocationTuning = {
   glide: true, stickyRoute: true, slideCap: true, bleOutliers: true,
   learnErrors: true, hallwayHint: true, bleDelay: true, wallAware: true,
-  floorLock: true, strictFloor: true
+  floorLock: true, strictFloor: true, catchUp: true
 }
 
 export const ALL_FIXES_OFF: LocationTuning = {
   glide: false, stickyRoute: false, slideCap: false, bleOutliers: false,
   learnErrors: false, hallwayHint: false, bleDelay: false, wallAware: false,
-  floorLock: false, strictFloor: false
+  floorLock: false, strictFloor: false, catchUp: false
 }
