@@ -16,6 +16,7 @@ export function toMapPosition(fix: LocationFix, index: VenueIndex): MapPosition 
     floor: floor.level,
     accuracyM: fix.accuracyM,
     ...(fix.headingDeg !== undefined && { headingDeg: headingOnPlan(fix.headingDeg, floor.transform.rotationDeg) }),
+    ...(fix.jumpId !== undefined && { jumpId: fix.jumpId }),
     timestamp: fix.timestamp
   }
 }

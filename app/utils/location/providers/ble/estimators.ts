@@ -39,6 +39,8 @@ export interface PositionEstimate {
   meanResidualDb?: number
   /** How many beacons the estimate used */
   used?: number
+  /** How many were ignored as outliers */
+  ignored?: number
 }
 
 /** Every estimator has this shape, so the BLE provider can switch between them by name. */
@@ -229,7 +231,8 @@ export function createRssiFit(options: Partial<RssiFitOptions> = {}): PositionEs
       accuracyM: Math.max(MIN_ACCURACY_M, Math.sqrt(covariance.ee + covariance.nn)),
       covariance,
       meanResidualDb: weightSum > 0 ? residualSum / weightSum : 0,
-      used: inliers
+      used: inliers,
+      ignored: use.length - inliers
     }
   }
 }

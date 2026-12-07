@@ -42,6 +42,10 @@ export interface LocationFix {
   covariance?: { ee: number, en: number, nn: number }
   /** Compass bearing in degrees clockwise from true north, if known */
   headingDeg?: number
+  /** When the readings behind this fix were taken, on average (ms): BLE fixes average the last few seconds */
+  measuredAt?: number
+  /** Goes up each time the shown dot was moved rather than slid, so the map can fade it */
+  jumpId?: number
   /** Milliseconds since the Unix epoch */
   timestamp: number
   source: FixSource
@@ -59,6 +63,8 @@ export interface MapPosition {
   accuracyM: number
   /** Direction of travel from sensor fusion, in degrees clockwise from the map's up; absent when unknown */
   headingDeg?: number
+  /** Changes when the dot was moved rather than slid (see LocationFix.jumpId) */
+  jumpId?: number
   /** Milliseconds since the Unix epoch */
   timestamp: number
 }
@@ -125,6 +131,28 @@ export interface Floor {
    * the app's coordinate convention (see CLAUDE.md). Floors without it get no MapPosition.
    */
   plan?: { width: number, height: number }
+  /**
+   * Where people can walk, from the floor's route grid. Lets the position filter keep the dot out of walls.
+   * Needs `plan`. Floors without it aren't constrained.
+   */
+  walkGrid?: FloorGrid
+  /**
+   * Areas where a user can only be on this floor: under an opening in the floor above (an atrium). Polygons in this
+   * floor's map fractions (0–1, from the top-left). See fusion/floorOnlyAreas.ts.
+   */
+  floorOnlyAreas?: Array<Array<[number, number]>>
+}
+
+/** A floor's route grid (public/data/SPN*.txt) and where it sits on the floor's map. */
+export interface FloorGrid {
+  rows: number
+  cols: number
+  /** Every cell, row after row: 1 = wall, 0 = open */
+  walls: Uint8Array
+  /** The grid rows/columns (fractions allowed) where the map's 0–1 edges fall, as in GRID_BOUNDS (shared/grid-map.js) */
+  bounds: { top: number, bottom: number, left: number, right: number }
+  /** True when the outside of the building is walled off (wallOffOutside), so beyond the grid counts as wall too */
+  outsideIsWall?: boolean
 }
 
 export interface Building {
@@ -150,6 +178,11 @@ export interface BeaconRegistryEntry {
   rssiSigmaDb?: number
   /** How well the survey pinned the beacon's position, 1 sigma along its worst direction (m) */
   positionSigmaM?: number
+  /**
+   * How much louder its own floor's survey heard it than another floor's (dB, max RSSI). Missing when only one floor's
+   * survey heard it. A small margin means it's heard as well from both floors, so it doesn't vote on the floor.
+   */
+  floorMarginDb?: number
 }
 
 export interface VenueConfig {

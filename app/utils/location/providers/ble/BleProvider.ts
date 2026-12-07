@@ -1,6 +1,7 @@
 // BLE location provider: beacon adverts -> per-AP RSSI -> floor vote -> position fix.
 // The floor comes from the vote, unless a floor selector (the barometer) picks it; see setFloorSelector.
 
+import { NO_DEBUG_LOG, type DebugLog } from '../../debug/debugLog'
 import { Emitter } from '../../emitter'
 import { enuToWgs84 } from '../../geo/wgs84'
 import { indexVenue, type VenueIndex } from '../../venue'
@@ -8,9 +9,11 @@ import type { LocationEvent, LocationFix, ProviderStatus, VenueConfig } from '..
 import type { LocationProvider } from '../LocationProvider'
 import { ApRssiBank, DEFAULT_AP_RSSI, type ApRssiOptions } from './apRssi'
 import { estimators, type BeaconObservation, type EstimatorName } from './estimators'
-import { voteFloorWithShare, type FloorVote } from './floorVote'
+import { ALL_FIXES_ON, type LocationTuning } from '../../tuning'
+import { DEFAULT_MIN_FLOOR_MARGIN_DB, voteFloorWithShare, type FloorVote } from './floorVote'
 import { rssiToDistance } from './pathLoss'
 import type { BeaconAdvert, BleScanner } from './scanner'
+import { createFloorOnlyAreas, type FloorOnlyAreas } from '../../fusion/floorOnlyAreas'
 
 export interface BleProviderOptions {
   estimator: EstimatorName
@@ -18,6 +21,8 @@ export interface BleProviderOptions {
   updateIntervalMs: number
   /** How many of the strongest beacons vote on the floor */
   floorVoteTopN: number
+  /** Beacons the surveys heard within this many dB as loudly from another floor don't vote (floorVote.ts) */
+  floorVoteMinMarginDb: number
   /** Assumed height of the phone above the floor, for turning 3D ranges into horizontal ones */
   phoneHeightM: number
   /** How packets become one RSSI per AP (must match how the survey measured: see apRssi.ts) */
@@ -26,6 +31,12 @@ export interface BleProviderOptions {
   defaultSigmaDb: number
   /** Extra scatter a phone sees on top of the survey's fit: other phones, hands, pockets, people (dB) */
   extraSigmaDb: number
+  /** With tuning.bleOutliers: the extra scatter used inside the fit instead, so outliers are capped tightly (dB)... */
+  fitExtraSigmaDb: number
+  /** ...and how much the finished error ellipse is widened (variance), so fusion still trusts each fix as little */
+  covarianceScale: number
+  /** Which test fixes are on; read on every fix */
+  tuning: LocationTuning
   deviceOffset: DeviceOffsetOptions
 }
 
@@ -48,10 +59,14 @@ export const DEFAULT_BLE_OPTIONS: BleProviderOptions = {
   estimator: 'rssiFit',
   updateIntervalMs: 1000,
   floorVoteTopN: 4,
+  floorVoteMinMarginDb: DEFAULT_MIN_FLOOR_MARGIN_DB,
   phoneHeightM: 1.2,
   rssi: DEFAULT_AP_RSSI,
   defaultSigmaDb: 4,
-  extraSigmaDb: 3,
+  extraSigmaDb: 8, // 3 let each fix move the dot too far: more and bigger jumps, worst where BLE is weak
+  fitExtraSigmaDb: 3,
+  covarianceScale: 3.2, // (4^2 + 8^2) / (4^2 + 3^2): as little trust per fix as extraSigmaDb 8 gave
+  tuning: ALL_FIXES_ON,
   deviceOffset: { enabled: true, timeConstantMs: 20000, minBeacons: 5, maxDb: 10 }
 }
 
@@ -60,7 +75,18 @@ export const DEFAULT_BLE_OPTIONS: BleProviderOptions = {
  * The barometer uses this: it anchors to confident votes, then keeps the floor steady when beacons from the floor
  * above or below bleed through.
  */
-export type FloorSelector = (vote: FloorVote | null, timestamp: number) => string | null
+export type FloorSelector = (vote: FloorVote | null, timestamp: number, lockedFloorId: string | null) => string | null
+
+/** Where the user is now (fused), on any floor, or null if unknown: for the floor lock (floorOnlyAreas.ts) */
+export type PositionSource = () => { e: number, n: number } | null
+
+/** One AP as heard over the RSSI window, as the fix is computed from it */
+export interface ApReading {
+  beaconId: string
+  rssi: number
+  /** Average arrival time of the packets behind `rssi` */
+  meanTime: number
+}
 
 export class BleProvider implements LocationProvider {
   readonly id = 'ble' as const
@@ -75,8 +101,10 @@ export class BleProvider implements LocationProvider {
   private lastFixTime = -Infinity
   private firstAdvertTime: number | null = null
   private floorSelector: FloorSelector | null = null
+  private positionSource: PositionSource | null = null
+  private floorOnly: FloorOnlyAreas | null = null
 
-  constructor(private scanner: BleScanner, options: Partial<BleProviderOptions> = {}) {
+  constructor(private scanner: BleScanner, options: Partial<BleProviderOptions> = {}, private debug: DebugLog = NO_DEBUG_LOG) {
     this.options = { ...DEFAULT_BLE_OPTIONS, ...options, deviceOffset: { ...DEFAULT_BLE_OPTIONS.deviceOffset, ...options.deviceOffset } }
     this.bank = new ApRssiBank(this.options.rssi)
   }
@@ -90,8 +118,17 @@ export class BleProvider implements LocationProvider {
     this.floorSelector = selector
   }
 
+  /**
+   * Where the user is (the fused position). With tuning.floorLock, a position well inside a floor-only area (under an
+   * opening in the floor above) puts the fix on that floor, and the floor selector is told so.
+   */
+  setPositionSource(source: PositionSource | null) {
+    this.positionSource = source
+  }
+
   async start(venue: VenueConfig) {
     this.index = indexVenue(venue)
+    this.floorOnly = createFloorOnlyAreas(venue)
     this.bank.clear()
     this.lastFixTime = -Infinity
     this.firstAdvertTime = null
@@ -132,14 +169,43 @@ export class BleProvider implements LocationProvider {
   }
 
   private computeFix(now: number): LocationFix | null {
+    return this.fixFromReadings(this.bank.readings(now), now)
+  }
+
+  /** The fix for one RSSI window's per-AP readings (also used to replay recorded walks) */
+  fixFromReadings(apReadings: ApReading[], now: number): LocationFix | null {
     const index = this.index!
-    const readings = this.bank.readings(now).map((r) => ({ ...r, beacon: index.beacons.get(r.beaconId)! }))
-    const vote = voteFloorWithShare(readings.map((r) => ({ floorId: r.beacon.floorId, rssi: r.rssi })), this.options.floorVoteTopN)
-    const floorId = this.floorSelector?.(vote, now) ?? vote?.floorId ?? null
+    const readings = apReadings.flatMap((r) => {
+      const beacon = index.beacons.get(r.beaconId)
+      return beacon ? [{ ...r, beacon }] : []
+    })
+    const tuning = this.options.tuning
+    const vote = voteFloorWithShare(
+      readings.map((r) => ({ floorId: r.beacon.floorId, rssi: r.rssi, floorMarginDb: r.beacon.floorMarginDb })),
+      this.options.floorVoteTopN, tuning.strictFloor ? this.options.floorVoteMinMarginDb : -Infinity
+    )
+    const at = tuning.floorLock && this.floorOnly?.any ? this.positionSource?.() ?? null : null
+    const locked = at ? this.floorOnly!.floorAt(at.e, at.n) : null
+    const selected = this.floorSelector?.(vote, now, locked) ?? null
+    const floorId = locked ?? selected ?? vote?.floorId ?? null
+    if (locked && locked !== (selected ?? vote?.floorId)) this.debug.log('ble.floorLock', { timestamp: now, floorId: locked, vote, selected })
     const floorInfo = floorId ? index.floors.get(floorId) : undefined
+    if (this.debug.enabled) {
+      // What this fix is computed from: one RSSI per AP (strongest beam, as the survey measured), before the
+      // device offset is removed
+      this.debug.log('ble.readings', {
+        timestamp: now,
+        vote,
+        floorId,
+        deviceOffsetDb: this.deviceOffsetDb,
+        readings: readings.map((r) => [r.beaconId, r.rssi, r.beacon.floorId])
+      })
+    }
     if (!floorId || !floorInfo) return null
 
     // Only beacons on the chosen floor are used for the 2D position
+    const tightFit = this.options.tuning.bleOutliers
+    const extraSigmaDb = tightFit ? this.options.fitExtraSigmaDb : this.options.extraSigmaDb
     const phoneU = floorInfo.floor.transform.floorZ + this.options.phoneHeightM
     const observations: BeaconObservation[] = readings
       .filter((r) => r.beacon.floorId === floorId)
@@ -155,24 +221,30 @@ export class BleProvider implements LocationProvider {
           txPower: r.beacon.txPower,
           pathLossExponent: r.beacon.pathLossExponent,
           dzM: dz,
-          sigmaDb: Math.hypot(r.beacon.rssiSigmaDb ?? this.options.defaultSigmaDb, this.options.extraSigmaDb),
+          sigmaDb: Math.hypot(r.beacon.rssiSigmaDb ?? this.options.defaultSigmaDb, extraSigmaDb),
           positionSigmaM: r.beacon.positionSigmaM ?? 0
         }
       })
 
     const estimate = estimators[this.options.estimator](observations)
-    if (!estimate) return null
+    if (!estimate) {
+      this.debug.log('ble.noFix', { timestamp: now, floorId, beacons: observations.length })
+      return null
+    }
     this.trackDeviceOffset(estimate, now)
+    this.debug.log('ble.fit', { timestamp: now, heard: observations.length, used: estimate.used ?? observations.length, ignored: estimate.ignored ?? 0, meanResidualDb: estimate.meanResidualDb ?? null, deviceOffsetDb: this.deviceOffsetDb })
 
     // Fixes a second apart share most of the RSSI window, so they aren't independent looks at the position.
     // Widening each one by the overlap keeps the fusion filter from counting the same packets several times.
-    const overlap = Math.max(1, this.options.rssi.windowMs / this.options.updateIntervalMs)
+    const overlap = Math.max(1, this.options.rssi.windowMs / this.options.updateIntervalMs) * (tightFit ? this.options.covarianceScale : 1)
     const covariance = estimate.covariance && {
       ee: estimate.covariance.ee * overlap,
       en: estimate.covariance.en * overlap,
       nn: estimate.covariance.nn * overlap
     }
     const accuracyM = covariance ? Math.max(estimate.accuracyM, Math.sqrt(covariance.ee + covariance.nn)) : estimate.accuracyM
+    const onFloor = readings.filter((r) => r.beacon.floorId === floorId)
+    const measuredAt = onFloor.reduce((sum, r) => sum + (r.meanTime - now), 0) / onFloor.length + now
     const enu = { e: estimate.e, n: estimate.n, u: floorInfo.floor.transform.floorZ }
     return {
       enu,
@@ -182,6 +254,7 @@ export class BleProvider implements LocationProvider {
       accuracyM,
       ...(covariance && { covariance }),
       timestamp: now,
+      measuredAt,
       source: 'ble',
       isIndoor: true
     }

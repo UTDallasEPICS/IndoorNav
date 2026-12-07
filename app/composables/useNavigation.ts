@@ -3,11 +3,17 @@
 // Everything stays on the phone (C02).
 
 import { Capacitor } from '@capacitor/core'
-import { readonly, ref } from 'vue'
+import { reactive, readonly, ref } from 'vue'
 import { listBeacons } from '~/db/beacons'
 import { listFloors } from '~/db/floors'
-import { createDeviceLocationService, requestMotionPermission, spnVenue, withStoredBeacons, withStoredFloors, type BarometerReading, type LocationService, type MapPosition, type ProviderStatus } from '~/utils/location/LocationService'
-import { routeBetween } from '~/utils/route-between'
+import { GRID_BOUNDS } from '#shared/grid-map'
+import { createFileDebugLog, type FileDebugLog } from '~/utils/location/debug/capacitorFileLog'
+import { makeCheckpoint, type Checkpoint, type MapSpot } from '~/utils/location/debug/checkpoints'
+import { DiagnosticsCollector, teeDebugLog } from '~/utils/location/debug/diagnostics'
+import { ALL_FIXES_ON, type LocationTuning } from '~/utils/location/tuning'
+import { locationWallGrid, type RoomRecord } from '~/utils/location/fusion/openAreas'
+import { createDeviceLocationService, requestMotionPermission, spnVenue, withFloorGrids, withStoredBeacons, withStoredFloors, type BarometerReading, type LocationService, type MapPosition, type ProviderStatus } from '~/utils/location/LocationService'
+import { loadRouteGrid, routeBetween } from '~/utils/route-between'
 
 export type { MapPosition }
 
@@ -15,6 +21,16 @@ type MapPoint = { x: number, y: number, floor: number } // fractions (0–1) of 
 
 /** Floors with a route grid (public/data/SPN-level1.txt and SPN-level2.txt) */
 const ROUTABLE_FLOORS = [1, 2]
+
+/** Floors whose route grid also keeps the location dot out of walls (particle filter) */
+const WALL_CONSTRAINED_FLOORS = [1, 2]
+
+/**
+ * Rooms whose desks and cubicles the grid draws as walls, cleared for the location dot (not for routing) so it
+ * moves freely inside them; their own walls stay. Without this, a recorded level 2 walk (2026-11-17) through the
+ * open offices jumped over 1 m 51 times vs 31 with them cleared. Only rooms with a CAD outline can be cleared.
+ */
+const OPEN_AREA_NAMES = ['OPEN OFFICE']
 
 /** A position older than this is dropped, so the dot doesn't sit still after we stop hearing beacons */
 const STALE_AFTER_MS = 10_000
@@ -31,6 +47,37 @@ const locationLost = ref(false)
 const barometerStatus = ref<ProviderStatus['state']>('idle')
 const barometerMessage = ref('')
 const barometerReading = ref<BarometerReading | null>(null)
+// Step + compass tracking: without it the dot is BLE alone and jumps around more
+const motionStatus = ref<ProviderStatus['state']>('idle')
+const motionRetryFailed = ref(false) // "Allow motion" was tapped and iOS still said no
+// Location debug log (NUXT_PUBLIC_LOCATION_DEBUG_LOG): the file this run writes to, or null when off
+const debugLogFile = ref<string | null>(null)
+// TEST BRANCH ONLY: which step filter the fusion engine uses ('auto' = particle filter where a floor has a grid)
+type StepFilterKind = 'auto' | 'kalman' | 'particle'
+const STEP_FILTER_KEY = 'test.stepFilterKind.v2' // v2: Kalman became the default, so ignore a choice saved before that
+function loadStepFilterKind(): StepFilterKind {
+  try {
+    const v = localStorage.getItem(STEP_FILTER_KEY)
+    if (v === 'auto' || v === 'kalman' || v === 'particle') return v
+  } catch {}
+  return 'kalman'
+}
+const stepFilterKind = ref<StepFilterKind>(loadStepFilterKind())
+// TEST BRANCH ONLY: which accuracy fixes are on (the engine reads this object live), and the panel's numbers
+const TUNING_KEY = 'test.locationTuning'
+function loadTuning(): LocationTuning {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TUNING_KEY) ?? '{}')
+    const known = Object.keys(ALL_FIXES_ON).filter(k => typeof saved?.[k] === 'boolean').map(k => [k, saved[k]])
+    return { ...ALL_FIXES_ON, ...Object.fromEntries(known) }
+  } catch {
+    return { ...ALL_FIXES_ON }
+  }
+}
+const tuning = reactive(loadTuning())
+const diagnostics = new DiagnosticsCollector()
+const checkpoints = ref<Checkpoint[]>([]) // TEST BRANCH ONLY: spots the tester really stood at
+let debugLog: FileDebugLog | null = null
 let lastHeardAt = 0 // when we last had a position, or when scanning started
 let service: LocationService | null = null
 let staleTimer: ReturnType<typeof setInterval> | null = null
@@ -50,10 +97,24 @@ export function useNavigation() {
     // so ask now, before the awaits below; the PDR provider reads the answer when it starts.
     void requestMotionPermission()
 
+    // Debug builds can record every sensor input and filter decision to a file on the phone (stays on it, C02)
+    if (isDebugLogOn()) {
+      debugLog = createFileDebugLog()
+      debugLogFile.value = debugLog.path
+    }
+
     // GPS is off: it was removed from the map page and doesn't help inside SPN1
-    const created = createDeviceLocationService({ gps: false })
+    diagnostics.reset()
+    const log = debugLog ? teeDebugLog(diagnostics, debugLog.log) : diagnostics
+    log.log('tuning', { ...tuning })
+    const created = createDeviceLocationService({ gps: false, ble: { tuning }, barometer: { tuning }, fusion: { stepFilterKind: stepFilterKind.value, tuning }, debugLog: log })
     service = created
     created.onStatus(status => {
+      if (status.provider === 'pdr') {
+        motionStatus.value = status.state
+        if (status.state === 'running') motionRetryFailed.value = false
+        return
+      }
       if (status.provider === 'barometer') {
         barometerStatus.value = status.state
         barometerMessage.value = status.message ?? ''
@@ -83,6 +144,10 @@ export function useNavigation() {
     try {
       const db = await useDb()
       venue = withStoredBeacons(withStoredFloors(spnVenue, await listFloors(db)), await listBeacons(db))
+      // The route grids of WALL_CONSTRAINED_FLOORS also keep the dot out of walls. A floor whose grid fails to load
+      // just isn't constrained.
+      const grids = await Promise.all(WALL_CONSTRAINED_FLOORS.map(floor => loadWallGrid(floor).catch(() => null)))
+      venue = withFloorGrids(venue, Object.fromEntries(grids.filter(g => g !== null)))
     } catch (err) {
       if (service === created) {
         locationStatus.value = 'error'
@@ -113,7 +178,63 @@ export function useNavigation() {
     barometerStatus.value = 'idle'
     barometerMessage.value = ''
     barometerReading.value = null
+    motionStatus.value = 'idle'
+    motionRetryFailed.value = false
     await stopping.stop()
+    if (debugLog) {
+      const closing = debugLog
+      debugLog = null
+      debugLogFile.value = null
+      await closing.log.close()
+    }
+  }
+
+  /** Asks for motion access again and restarts step + compass tracking. Call it from a tap (iOS prompts only then). */
+  async function retryMotion() {
+    const asked = requestMotionPermission() // before any await, so it's still inside the tap
+    if (!service) return
+    const granted = await asked
+    if (!granted) {
+      motionRetryFailed.value = true
+      return
+    }
+    await service.restartMotion()
+  }
+
+  /** TEST BRANCH ONLY: switches the step filter, restarting positioning if it's running so the new filter takes over */
+  async function setStepFilterKind(kind: StepFilterKind) {
+    if (kind === stepFilterKind.value) return
+    stepFilterKind.value = kind
+    try { localStorage.setItem(STEP_FILTER_KEY, kind) } catch {}
+    if (!service) return
+    const holders = users
+    users = 1
+    await stopLocation()
+    await startLocation()
+    users = holders
+  }
+
+  /** TEST BRANCH ONLY: turns accuracy fixes on or off, straight away; remembered for next time */
+  function setTuning(changes: Partial<LocationTuning>) {
+    Object.assign(tuning, changes)
+    debugLog?.log.log('tuning', { ...tuning }) // so a recorded walk shows what was on when
+    try { localStorage.setItem(TUNING_KEY, JSON.stringify(tuning)) } catch {}
+  }
+
+  /**
+   * TEST BRANCH ONLY: records where the tester really is. `arrival` is the dot and time when they got there, so placing
+   * the checkpoint afterwards doesn't give the dot time to catch up. The log's ble.readings between arrivedAt and
+   * placedAt were heard standing on the spot: the fingerprint data.
+   */
+  function markCheckpoint(truth: MapSpot, arrival: { at: number, dot: MapPosition | null }) {
+    const checkpoint = makeCheckpoint(spnVenue, truth, arrival.dot, arrival.at, Date.now())
+    checkpoints.value.push(checkpoint)
+    debugLog?.log.log('checkpoint', { ...checkpoint, filter: diagnostics.data.filter, tuning: { ...tuning } })
+  }
+
+  function undoCheckpoint() {
+    const removed = checkpoints.value.pop()
+    if (removed) debugLog?.log.log('checkpoint.undo', { placedAt: removed.placedAt })
   }
 
   function canRoute(start: MapPoint, destination: MapPoint) {
@@ -134,9 +255,47 @@ export function useNavigation() {
     barometerStatus: readonly(barometerStatus),
     barometerMessage: readonly(barometerMessage),
     barometerReading: readonly(barometerReading), // pressure, height, barometer floor vs BLE vote; null before the first sample
+    debugLogFile: readonly(debugLogFile), // file the location debug log is writing to, or null when it's off
+    motionStatus: readonly(motionStatus), // step + compass tracking: 'running', 'permission-denied', 'unavailable', ...
+    motionRetryFailed: readonly(motionRetryFailed), // retryMotion() was refused again: relaunching the app is the way out
+    retryMotion,
+    stepFilterKind: readonly(stepFilterKind), // TEST BRANCH ONLY
+    setStepFilterKind, // TEST BRANCH ONLY
+    tuning: readonly(tuning), // TEST BRANCH ONLY
+    setTuning, // TEST BRANCH ONLY
+    getDiagnostics: () => diagnostics.data, // TEST BRANCH ONLY: the panel's numbers (not reactive)
+    checkpoints: readonly(checkpoints), // TEST BRANCH ONLY
+    markCheckpoint, // TEST BRANCH ONLY
+    undoCheckpoint, // TEST BRANCH ONLY
+    resetDiagnostics: () => { diagnostics.reset(); checkpoints.value = []; debugLog?.log.log('checkpoint.reset') }, // TEST BRANCH ONLY
     startLocation,
     stopLocation,
     canRoute,
     routeTo
   }
+}
+
+/**
+ * A floor's route grid for the location dot: the routing grid with open-plan rooms (OPEN_AREA_NAMES) and the open
+ * atrium floor (Floor.floorOnlyAreas) cleared of furniture.
+ */
+async function loadWallGrid(floor: number) {
+  const bounds = GRID_BOUNDS[floor as keyof typeof GRID_BOUNDS]
+  const grid = await loadRouteGrid(floor)
+  let rooms: RoomRecord[] = []
+  try {
+    rooms = await $fetch<RoomRecord[]>(`/maps/spn-level${floor}-rooms.json`)
+  } catch (err) {
+    console.warn(`Level ${floor} rooms didn't load, so its open offices keep their furniture as walls:`, err)
+  }
+  const floorOnly = spnVenue.buildings.flatMap(b => b.floors).find(f => f.level === floor)?.floorOnlyAreas ?? []
+  const wall = locationWallGrid(grid, bounds, rooms, floorOnly, OPEN_AREA_NAMES)
+  if (wall.missing.length) console.warn(`Level ${floor} open areas without an outline (furniture kept as walls): ${wall.missing.join(', ')}`)
+  return [floor, { grid: wall.grid, bounds }] as const
+}
+
+/** Whether this build records the location debug log (nuxt.config.ts: runtimeConfig.public.locationDebugLog) */
+function isDebugLogOn() {
+  const value: unknown = useRuntimeConfig().public.locationDebugLog
+  return value === true || value === 'true' || value === '1'
 }

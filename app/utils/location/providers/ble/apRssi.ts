@@ -22,6 +22,8 @@ export interface BeaconReading {
   /** Smoothed RSSI in dBm */
   rssi: number
   lastSeen: number
+  /** Average time of the packets behind the RSSI */
+  meanTime: number
 }
 
 interface Packet {
@@ -58,6 +60,7 @@ export class ApRssiBank {
       // Slices count back from `now`, so each one is a full sliceMs of packets
       const slices = new Map<number, Map<string, { sum: number, n: number }>>()
       let lastSeen = -Infinity
+      let timeSum = 0
       for (const p of kept) {
         const slice = Math.floor((now - p.timestamp) / sliceMs)
         let beams = slices.get(slice)
@@ -67,6 +70,7 @@ export class ApRssiBank {
         acc.n++
         beams.set(p.beam, acc)
         lastSeen = Math.max(lastSeen, p.timestamp)
+        timeSum += p.timestamp - now
       }
       let sum = 0
       for (const beams of slices.values()) {
@@ -74,7 +78,7 @@ export class ApRssiBank {
         for (const acc of beams.values()) strongest = Math.max(strongest, acc.sum / acc.n)
         sum += strongest
       }
-      out.push({ beaconId, rssi: sum / slices.size, lastSeen })
+      out.push({ beaconId, rssi: sum / slices.size, lastSeen, meanTime: now + timeSum / kept.length })
     }
     return out
   }
