@@ -229,8 +229,11 @@ Decision drivers to respect:
 - [ ] "Create event" feature.
 - [ ] Apple Developer / Google Play accounts and UTD authorization letter sorted for TestFlight / Play testing. *Due Nov 13*
   - 2026-12-07: iOS builds are published under UTD's **NPTS** Apple Developer account (not EPICS, not a personal
-    team), bundle ID `edu.utdallas.epics.indoornav`. Personal bundle IDs in `project.pbxproj` are for device testing
-    only. `ITSAppUsesNonExemptEncryption` = false is set in Info.plist. Team access not yet granted.
+    team), bundle ID `edu.utdallas.epics.indoornav`. `ITSAppUsesNonExemptEncryption` = false is set in Info.plist.
+  - 2026-12-07: `project.pbxproj` now signs as NPTS ("Non-Profit Technical Support", team `QDPA7JT4YP`) with the store
+    bundle ID; the App ID is registered there. To build to a phone, join the NPTS team and get the phone registered
+    (Xcode registers it when you run on it). Testing with a personal team means changing team + bundle ID locally
+    and not committing it. Store listing and screenshots: `store/README.md`.
 - [ ] People outside the team can use the app to reach a room easily. *Milestone: Nov 27*
 
 ## Semester success criteria (Expo)
