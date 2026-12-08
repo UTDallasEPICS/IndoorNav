@@ -3,7 +3,7 @@
     <!-- Landing / splash screen. Moves on to the map by itself, or on tap.
          (Comment kept inside the root div: page transitions need a single root.) -->
     <AppLogo :size="56" />
-    <h1>Indoor Navigation</h1>
+    <h1>CometNav</h1>
   </div>
 </template>
 
