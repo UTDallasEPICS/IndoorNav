@@ -24,7 +24,7 @@ export default defineNuxtConfig({
     // Fade between pages; the animation itself is in main.css (.page-*)
     pageTransition: { name: 'page', mode: 'out-in' },
     head: {
-      title: 'Indoor Navigation',
+      title: 'CometNav',
       meta: [
         // viewport-fit=cover lets the app draw under the notch; the
         // env(safe-area-inset-*) paddings in the CSS keep content clear of it

@@ -40,6 +40,9 @@
           {{ row.label }}
         </li>
       </ul>
+
+      <!-- Google Play requires the privacy policy to be reachable inside the app. Opens in the phone's browser. -->
+      <a class="privacy" href="https://utdallasepics.github.io/IndoorNav/privacy.html" target="_blank" rel="noopener">Privacy Policy</a>
     </section>
   </Transition>
 </template>
@@ -203,6 +206,15 @@ const pointRows = computed(() => props.rows.filter(row => row.type === 'point'))
   align-items: center;
   gap: 10px;
   font-size: 16px;
+}
+
+.privacy {
+  display: block;
+  width: fit-content;
+  margin: 12px auto 0;
+  padding: 8px 12px;
+  color: var(--color-text-muted);
+  font-size: 14px;
 }
 
 .swatch {
