@@ -237,6 +237,11 @@ Decision drivers to respect:
   - 2026-12-07: Android release signing (`android/keystore.properties`, gitignored) and Play listing assets added; a
     signed bundle built with JDK 21 and ran on an emulator. Play developer account not yet settled; Bluetooth and
     floor detection not yet tested on an Android phone. Build steps: `store/README.md`.
+  - 2026-12-08: Android version 1.0 (code 1) published to Google Play internal testing under the **NPTS** organization
+    account as **CometNav**, 2 testers: https://play.google.com/apps/internaltest/4698697311469592678
+  - 2026-12-08: 1.0 submitted for Google review for production (United States only), with managed publishing on:
+    once approved it goes live only when someone presses Publish in Play Console. Bluetooth positioning and floor
+    detection still not tested on an Android phone.
 - [ ] People outside the team can use the app to reach a room easily. *Milestone: Nov 27*
 
 ## Semester success criteria (Expo)
