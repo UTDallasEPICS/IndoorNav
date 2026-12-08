@@ -137,14 +137,14 @@ branch → `main`, folder `/docs`. Pages is free for public repos. Pages serves 
 
 # Google Play listing (Android)
 
-Package name `edu.utdallas.epics.indoornav`. Name, description, privacy policy URL and support URL are the same as
+Package name `edu.utdallas.epics.indoornav`. Description, privacy policy URL and support URL are the same as
 the App Store's above.
 
 | Field | Value |
 | --- | --- |
-| App name (30) | `UTD Indoor Navigation` |
+| App name (30) | `CometNav` |
 | Short description (80) | `Room-to-room directions inside Synergy Park North at UT Dallas.` |
-| Full description (4000) | The App Store description above |
+| Full description (4000) | The App Store description above, starting `CometNav gets you` |
 | App or game / price | App, Free |
 | Category | Maps & Navigation |
 | Contact email | **(you)** |
