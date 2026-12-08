@@ -1,4 +1,4 @@
-// Turn-by-turn directions for a route: the steps (turns, then arriving) with how far along the route each one is,
+// Turn-by-turn directions for a route: the steps (turns, then arriving or changing floors) with how far along the route each one is,
 // where the walker is on the route, and what to tell them right now. Used by pages/map.vue.
 import type { Turn } from './turn-detection'
 import { pointInPolygon } from './location/geo/polygon'
@@ -6,7 +6,7 @@ import { pointInPolygon } from './location/geo/polygon'
 type MapPoint = { x: number, y: number } // fractions (0–1) of the floor plan, like the rooms' x/y
 
 export type Step = {
-  type: 'exit' | 'left' | 'right' | 'arrive', // exit: leave the room the route starts in
+  type: 'exit' | 'left' | 'right' | 'arrive' | 'floor', // exit: leave the room the route starts in; floor: take the stairs/elevator (end of a leg that isn't the last)
   angle: number, // degrees to turn (0 for arrive)
   atM: number // metres from the start of the route to this step
 }
@@ -16,7 +16,7 @@ type Outline = [number, number][] // a room's outline, [x, y] fractions like the
 export type Directions = {
   points: MapPoint[], // the route, start to destination
   startRoom: Outline | null, // the room the route starts in (enclosingRoom), or null when it starts in a hallway
-  steps: Step[], // in walking order; always ends with an 'arrive' step
+  steps: Step[], // in walking order; always ends with an 'arrive' or 'floor' step (see isEnd)
   alongM: number[], // metres from the start of the route to each route point
   totalM: number, // length of the whole route
   heightPerWidth: number, // the floor plan's height / width (y is a fraction of the height, x of the width)
@@ -30,11 +30,14 @@ export type RoutePosition = {
 }
 
 export type Instruction = {
-  action: 'exit' | 'left' | 'right' | 'around' | 'arrive' | 'arrived' | 'to-route',
+  action: 'exit' | 'left' | 'right' | 'around' | 'arrive' | 'arrived' | 'floor' | 'to-route',
   side: 'left' | 'right' | 'straight' | null, // for 'to-route': which way the route is from where you face (null without a heading)
   distanceM: number, // to the turn / door / destination, or to the route when off it
   then: Step | null // the step after this one, for the "then" chip (with exit, left and right)
 }
+
+/** The last step of a route: arriving, or (on a route that goes on upstairs/downstairs) changing floors. */
+export const isEnd = (step: Step) => step.type === 'arrive' || step.type === 'floor'
 
 export const OFF_ROUTE_M = 5 // further than this from the line, you're off the route
 export const NOW_M = 3 // closer than this to a step, it's happening now (BLE is only good to a few metres)
@@ -62,8 +65,11 @@ export function enclosingRoom<R extends { name: string, outline?: Outline }>(roo
   return holding.reduce<R | null>((best, room) => (!best || area(room.outline!) < area(best.outline!) ? room : best), null)
 }
 
-/** startRoom: the outline of the room the route starts in (enclosingRoom), if any: the first step is then leaving it. */
-export function buildDirections(points: MapPoint[], turns: Turn[], heightPerWidth: number, widthPerMeter: number, startRoom: Outline | null = null): Directions {
+/**
+ * startRoom: the outline of the room the route starts in (enclosingRoom), if any: the first step is then leaving it.
+ * end: 'floor' when this route is one floor of a longer trip and ends at stairs or an elevator, not the destination.
+ */
+export function buildDirections(points: MapPoint[], turns: Turn[], heightPerWidth: number, widthPerMeter: number, startRoom: Outline | null = null, end: 'arrive' | 'floor' = 'arrive'): Directions {
   const alongM = [0]
   for (let i = 1; i < points.length; i++) {
     const dx = points[i]!.x - points[i - 1]!.x
@@ -87,7 +93,7 @@ export function buildDirections(points: MapPoint[], turns: Turn[], heightPerWidt
     }
     steps = [{ type: 'exit', angle: 0, atM: doorM }, ...steps.filter(step => step.atM > doorM)]
   }
-  steps.push({ type: 'arrive', angle: 0, atM: totalM })
+  steps.push({ type: end, angle: 0, atM: totalM })
   return { points, startRoom, steps, alongM, totalM, heightPerWidth, widthPerMeter }
 }
 
@@ -172,12 +178,13 @@ export function instructionAt(d: Directions, where: MapPoint, onRoute: RoutePosi
   }
 
   const progress = onRoute.progressM
-  const index = d.steps.findIndex(step => step.type !== 'exit' && (step.type === 'arrive' || step.atM - progress > PASSED_M)) // out of the room: exit is done; arrive is never skipped
+  const index = d.steps.findIndex(step => step.type !== 'exit' && (isEnd(step) || step.atM - progress > PASSED_M)) // out of the room: exit is done; the last step is never skipped
   const next = d.steps[index]!
   const then = d.steps[index + 1] ?? null
   const distanceM = Math.max(0, next.atM - progress)
 
   if (next.type === 'arrive') return { action: distanceM < NOW_M ? 'arrived' : 'arrive', side: null, distanceM, then: null }
+  if (next.type === 'floor') return { action: 'floor', side: null, distanceM, then: null } // distanceM says how far to the stairs/elevator
 
   if (headingDeg != null) {
     if (distanceM >= NOW_M) { // walking toward the turn: are they going the right way?

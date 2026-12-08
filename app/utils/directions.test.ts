@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildDirections, enclosingRoom, instructionAt, locateOnRoute } from './directions'
+import { buildDirections, enclosingRoom, instructionAt, locateOnRoute, NOW_M } from './directions'
 import type { Turn } from './turn-detection'
 
 // A square plan where 0.01 of the width is 1 m: up 10 m, right 20 m, up 10 m
@@ -77,6 +77,27 @@ describe('instructionAt', () => {
     expect(tell(off).distanceM).toBeCloseTo(10)
     expect(tell(off, UP).side).toBe('right') // facing up, the route is to your right
     expect(tell(off, RIGHT).side).toBe('straight')
+  })
+})
+
+describe('a route that changes floors partway', () => {
+  // The same route as one floor of a longer trip: it ends at stairs or an elevator, not the destination
+  const leg = buildDirections(points, turns, 1, WIDTH_PER_METER, null, 'floor')
+  const tellLeg = (where: { x: number, y: number }) => instructionAt(leg, where, locateOnRoute(leg, where, null), null)
+
+  it('ends with changing floors instead of arriving', () => {
+    expect(leg.steps.map(s => [s.type, Math.round(s.atM)])).toEqual([['right', 10], ['left', 30], ['floor', 40]])
+  })
+
+  it('names the floor change as the step after the last turn', () => {
+    expect(tellLeg({ x: 0.55, y: 0.8 })).toMatchObject({ action: 'left', then: { type: 'floor' } })
+  })
+
+  it('says take the stairs/elevator, never arrived, all the way to its end', () => {
+    expect(tellLeg({ x: 0.7, y: 0.75 })).toMatchObject({ action: 'floor', then: null })
+    const atEnd = tellLeg({ x: 0.7, y: 0.71 })
+    expect(atEnd.action).toBe('floor')
+    expect(atEnd.distanceM).toBeLessThan(NOW_M)
   })
 })
 

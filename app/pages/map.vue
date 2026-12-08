@@ -217,6 +217,16 @@
       </div>
     </div>
 
+    <!-- Test widget for routes between floors (SHOW_FLOOR_ROUTE_TEST). Remove before release. -->
+    <FloorRouteTest
+      v-if="SHOW_FLOOR_ROUTE_TEST"
+      v-model:preference="preference"
+      :legs="legs"
+      :leg-index="legIndex"
+      :busy="routeLoading"
+      @arrive="arriveOnNextFloor"
+    /> <!-- components/FloorRouteTest.vue -->
+
     <!-- Bottom sheet: searches the destination, or sets your location by hand -->
     <section ref="sheet" class="sheet">
       <!-- Set-location button rides on top of the sheet, on the left -->
@@ -338,6 +348,12 @@
 
           <p v-if="destinationError" class="destination-error">{{ destinationError }}</p>
 
+          <!-- Accessible routes: only the elevator between floors (useFloorRoute's preference). Same switch as the legend's. -->
+          <label class="avoid-stairs">
+            <span>Avoid stairs</span>
+            <input v-model="avoidStairs" type="checkbox" role="switch">
+          </label>
+
           <button class="primary-button" type="submit" :disabled="routeLoading || !destination.trim()">
             {{ routeLoading ? 'Finding route…' : 'Find Route' }} <!-- button text changes while the route is being found -->
           </button>
@@ -359,7 +375,7 @@ import { createRouteTracker } from '~/utils/route-tracker'
 import { useGlide } from '~/composables/useGlide'
 
 // Core module (composables/useNavigation.ts): live location from the location module, and A* routes on the device
-const { position: locationFix, locationLost, startLocation, stopLocation, canRoute, routeTo, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion, markCheckpoint } = useNavigation()
+const { position: locationFix, locationLost, startLocation, stopLocation, barometerStatus, barometerMessage, barometerReading, debugLogFile, motionStatus, motionRetryFailed, retryMotion, markCheckpoint } = useNavigation()
 // TEST BRANCH ONLY: the diagnostics panel, remembered between visits
 // Whether this build shows the Diagnostics button (nuxt.config.ts: runtimeConfig.public.locationDiagnostics)
 const DIAGNOSTICS = ['true', '1', true].includes(useRuntimeConfig().public.locationDiagnostics)
@@ -371,6 +387,10 @@ watch(showDiagnostics, on => localStorage.setItem('test.showDiagnostics', on ? '
 const SHOW_BAROMETER_DEBUG = false
 const formatHeight = heightM => (heightM == null ? 'not anchored' : `${heightM.toFixed(2)} m`)
 const formatSpeed = speed => (speed == null ? '– m/s' : `${speed >= 0 ? '+' : ''}${speed.toFixed(2)} m/s`)
+
+// Test widget (top left) for routes between floors: stairs/elevator choice, the plan, and an "I'm on Level N" button.
+// Set to false (or delete the widget) before release; routes between floors keep working without it.
+const SHOW_FLOOR_ROUTE_TEST = false
 
 const mapContainer = ref(null) // ref(): a value the page reacts to; read/write it as .value. Here Vue fills it with the <main ref="mapContainer"> element
 const mapImage = ref(null) // the <img> floor plan
@@ -898,7 +918,7 @@ function onPointerUp(event) { // finger or mouse lifted: also detects double-tap
 const destination = ref('') // the search box text (v-model in the template)
 const destinationError = ref('')
 const selectedRoom = ref(null) // the room the pin is shown on (null = no pin)
-const route = ref(null) // { points: [{ x, y }, ...], turns, floor, room, startRoom } in map fractions, start to destination; null = no line
+const route = ref(null) // the leg on screen (useFloorRoute): { points: [{ x, y }, ...], turns, floor, room, startRoom, next } in map fractions; null = no line
 const routeLoading = ref(false) // true while the route is being found (disables the button)
 const ROUTE_PADDING = 40 // px kept around the route when zooming to fit it
 
@@ -948,6 +968,62 @@ watch(
   }
 )
 
+// ---- Routes between floors ----
+
+const { legs, legIndex, preference, planLegs, setLegs } = useFloorRoute(route, mapFloor) // routes between floors: `route` is the part on the floor on screen
+
+// Show one leg: follow the live arrow if it's on that floor, otherwise fit the leg on screen
+async function showLeg(index) {
+  const leg = legs.value[index]
+  if (!leg) return
+  stopAnimation()
+  await switchFloor(leg.floor) // first, so the zoom-to-fit uses this floor's map size
+  if (!manualLocation.value && arrowLocation.value?.floor === leg.floor) {
+    following.value = true
+    showPoint(arrowLocation.value)
+    return
+  }
+  following.value = false
+  const view = routeView(leg.points)
+  flyTo(view.x, view.y, view.scale)
+}
+
+// "I'm on Level N" (test widget): move on to the next leg. A hand-set location moves to where the stairs/elevator
+// come out; a live one is left alone (floor tracking catches up, and the watch below then follows it).
+function arriveOnNextFloor() {
+  const next = legs.value[legIndex.value + 1]
+  if (!next) return
+  legIndex.value += 1 // before moving the location, so the floor watch below sees it's already handled
+  if (manualLocation.value) manualLocation.value = { ...next.points[0], floor: next.floor }
+  showLeg(legIndex.value)
+}
+
+// The user changed floor (barometer/BLE floor tracking): carry on with that floor's leg.
+// Only real floor-to-floor changes count, not a location appearing or disappearing.
+watch(() => userLocation.value?.floor, (level, previous) => {
+  if (level == null || previous == null || step.value !== 'destination') return
+  const index = legs.value.findIndex(leg => leg.floor === level)
+  if (index < 0) return
+  if (index === legIndex.value) { // already on it (the button was tapped first): just follow the live arrow again
+    if (!manualLocation.value) showLeg(index)
+    return
+  }
+  legIndex.value = index
+  showLeg(index)
+})
+
+// "Avoid stairs" switch: on = elevator only between floors; off = whichever is quicker
+const avoidStairs = computed({
+  get: () => preference.value === 'elevator',
+  set: on => { preference.value = on ? 'elevator' : 'any' }
+})
+
+// Stairs/elevator choice changed: plan again if this trip changes floors
+watch(preference, () => {
+  if (!destination.value.trim() || routeLoading.value) return
+  if (legs.value.length > 1 || (selectedRoom.value && userLocation.value && selectedRoom.value.floor !== userLocation.value.floor)) findRoute()
+})
+
 function pickSuggestion(room) {
   destination.value = room.label
   destinationError.value = ''
@@ -985,17 +1061,13 @@ async function findRoute() { // "Find Route" button: find the room, work out the
     return showPoint(room, startScale(), () => { selectedRoom.value = room })
   }
   following.value = false // the view moves to the route instead of the dot
-  if (!canRoute(start, room)) { // each floor has its own grid, so start and destination must be on the same floor
-    destinationError.value = "Routes between floors aren't available yet."
-    return showPoint(room, startScale(), () => { selectedRoom.value = room })
-  }
 
   routeLoading.value = true
   try {
-    const { points, turns } = await routeTo(start, room) // A* runs right here on the phone, then finds the turns
+    const newLegs = await planLegs(start, room) // A* runs right here on the phone, once per floor, then finds each leg's turns
     if (step.value !== 'destination') return // the 📍 button was tapped while waiting
     const startRoom = enclosingRoom(rooms.value.filter(r => r.floor === start.floor), start) // starting inside a room (not a hallway)? then step one is leaving it
-    route.value = { points, turns, floor: room.floor, room, startRoom } // setting this draws the line (on the room's floor) and starts the directions
+    setLegs(newLegs, { room, startRoom }) // sets route to the first leg, which draws the line and starts the directions
   } catch (err) {
     console.error(err)
     destinationError.value = err.message || 'Something went wrong finding the route.'
@@ -1003,7 +1075,7 @@ async function findRoute() { // "Find Route" button: find the room, work out the
     routeLoading.value = false
   }
 
-  await switchFloor(room.floor) // first, so the zoom-to-fit below uses the destination floor's map size
+  await switchFloor(route.value?.floor ?? room.floor) // first, so the zoom-to-fit below uses that floor's map size
   const view = route.value ? routeView(route.value.points) : { x: room.x, y: room.y, scale: startScale() } // no route: just show the room
   flyTo(view.x, view.y, view.scale, () => {
     selectedRoom.value = room // arrived: the new pin bursts in on screen
@@ -1034,7 +1106,9 @@ function routeView(points) { // centre and zoom that fit the whole route above t
 // Steps for the current route (utils/directions.ts): each turn and the arrival, with metres from the start
 const directions = computed(() => {
   const ratio = route.value && heightPerWidth.value[route.value.floor]
-  return ratio ? buildDirections(route.value.points, route.value.turns, ratio, WIDTH_PER_METER, route.value.startRoom?.outline ?? null) : null
+  if (!ratio) return null
+  const end = route.value.next ? 'floor' : 'arrive' // a leg that goes on to another floor ends at the stairs/elevator
+  return buildDirections(route.value.points, route.value.turns, ratio, WIDTH_PER_METER, route.value.startRoom?.outline ?? null, end)
 })
 
 // Your place on the route, updated with each location. Each update only looks a little way on from the last one
@@ -1081,6 +1155,10 @@ const directionView = computed(() => { // the banner: icon, the action (big) and
     case 'around': return { icon: 'around', action: 'Turn around', detail: 'the route is behind you' }
     case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: soon }
     case 'arrived': return { icon: 'arrive', action: 'You\'ve arrived', detail: route.value.room.label }
+    case 'floor': { // end of this floor's leg: the stairs/elevator to the next one
+      const { connector, toFloor } = route.value.next
+      return { icon: connector.kind, action: `Take the ${connector.name}`, detail: `to Level ${toFloor} · ${soon}` }
+    }
     default: return { // 'to-route': off the line, so point back to it
       icon: now.side ?? 'straight',
       action: TO_ROUTE_TEXT[now.side] ?? 'Back to the route',
@@ -1092,7 +1170,9 @@ const directionView = computed(() => { // the banner: icon, the action (big) and
 const thenView = computed(() => { // the chip under the banner: the step after a turn
   const now = instruction.value
   if (!now?.then || !['exit', 'left', 'right'].includes(now.action)) return null
-  return { icon: now.then.type, text: now.then.type === 'arrive' ? 'arrive' : `turn ${now.then.type}` }
+  const { type } = now.then
+  if (type === 'floor') return { icon: route.value.next.connector.kind, text: `take the ${route.value.next.connector.name}` }
+  return { icon: type, text: type === 'arrive' ? 'arrive' : `turn ${type}` }
 })
 
 function endNavigation() { // "End" button: drop the route and go back to searching
@@ -1864,6 +1944,53 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   margin: -8px 0 12px;
   color: var(--color-error);
   font-size: 13px;
+}
+
+.avoid-stairs { /* "Avoid stairs [switch]" above Find Route */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -4px 0 16px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.avoid-stairs input { /* a phone-style switch drawn from the checkbox, like the legend's */
+  appearance: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--color-border);
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.avoid-stairs input::after { /* the knob */
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.2s ease;
+}
+
+.avoid-stairs input:checked {
+  background: var(--color-primary);
+}
+
+.avoid-stairs input:checked::after {
+  transform: translateX(18px);
+}
+
+.avoid-stairs input:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 2px;
 }
 
 .primary-button {
