@@ -347,13 +347,13 @@
               @mousedown.prevent
               @click="pickSuggestion(room)"
             > <!-- mousedown.prevent keeps the input focused, so the tap isn't lost to blur -->
-              {{ room.label }}<span v-if="room.floor !== 1" class="suggestion-floor">Level {{ room.floor }}</span>
+              <span class="suggestion-label">{{ room.label }}</span><span v-if="room.floor !== 1" class="suggestion-floor">Level {{ room.floor }}</span> <!-- a long name ends in "…" instead of wrapping -->
             </li>
           </ul>
 
           <p v-if="destinationError" class="destination-error">{{ destinationError }}</p>
 
-          <button class="primary-button" type="submit" :disabled="routeLoading || !destination.trim()">
+          <button v-show="!showSuggestions" class="primary-button" type="submit" :disabled="routeLoading || !destination.trim()">
             {{ routeLoading ? 'Finding route…' : 'Find Route' }} <!-- button text changes while the route is being found -->
           </button>
         </form>
@@ -1909,6 +1909,7 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 }
 
 .destination-form {
+  --suggestion-height: 40px; /* one row of the room list */
   display: flex;
   flex-direction: column;
 }
@@ -1933,8 +1934,9 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 }
 
 .suggestions {
-  max-height: 200px;
-  margin: -10px 0 16px;
+  order: -1; /* above the input, so the input sits right on the keyboard (the form is a flex column) */
+  max-height: calc(2 * var(--suggestion-height) + 8px); /* two rooms, then scroll; 8px = the list's top + bottom padding */
+  margin: 0 0 4px;
   padding: 4px 0;
   overflow-y: auto;
   overscroll-behavior: contain; /* scrolling the list doesn't drag the page */
@@ -1947,15 +1949,23 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 
 .suggestion {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px;
+  height: var(--suggestion-height); /* fixed, so the list shows exactly two */
+  padding: 0 14px;
   font-size: 15px;
   cursor: pointer;
 }
 
 .suggestion:active {
   background: var(--color-border);
+}
+
+.suggestion-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .suggestion-floor {
