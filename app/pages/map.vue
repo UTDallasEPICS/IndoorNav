@@ -219,16 +219,6 @@
       </div>
     </div>
 
-    <!-- Test widget for routes between floors (SHOW_FLOOR_ROUTE_TEST). Remove before release. -->
-    <FloorRouteTest
-      v-if="SHOW_FLOOR_ROUTE_TEST"
-      v-model:preference="preference"
-      :legs="legs"
-      :leg-index="legIndex"
-      :busy="routeLoading"
-      @arrive="arriveOnNextFloor"
-    /> <!-- components/FloorRouteTest.vue -->
-
     <!-- Bottom sheet: searches the destination, or sets your location by hand -->
     <section ref="sheet" class="sheet">
       <!-- Set-location button rides on top of the sheet, on the left -->
@@ -392,10 +382,6 @@ watch(showDiagnostics, on => localStorage.setItem('test.showDiagnostics', on ? '
 const SHOW_BAROMETER_DEBUG = false
 const formatHeight = heightM => (heightM == null ? 'not anchored' : `${heightM.toFixed(2)} m`)
 const formatSpeed = speed => (speed == null ? '– m/s' : `${speed >= 0 ? '+' : ''}${speed.toFixed(2)} m/s`)
-
-// Test widget (top left) for routes between floors: stairs/elevator choice, the plan, and an "I'm on Level N" button.
-// Set to false (or delete the widget) before release; routes between floors keep working without it.
-const SHOW_FLOOR_ROUTE_TEST = false
 
 const mapContainer = ref(null) // ref(): a value the page reacts to; read/write it as .value. Here Vue fills it with the <main ref="mapContainer"> element
 const mapImage = ref(null) // the <img> floor plan
@@ -986,7 +972,7 @@ watch(
 
 // ---- Routes between floors ----
 
-const { legs, legIndex, preference, planLegs, setLegs } = useFloorRoute(route, mapFloor) // routes between floors: `route` is the part on the floor on screen
+const { legs, legIndex, currentLeg, preference, planLegs, setLegs } = useFloorRoute(route, mapFloor) // routes between floors: `route` is the part drawn (floor on screen), `currentLeg` the part you're on (directions)
 
 // Show one leg: follow the live arrow if it's on that floor, otherwise fit the leg on screen
 async function showLeg(index) {
@@ -1004,23 +990,18 @@ async function showLeg(index) {
   flyTo(view.x, view.y, view.scale)
 }
 
-// "I'm on Level N" (test widget): move on to the next leg. A hand-set location moves to where the stairs/elevator
-// come out; a live one is left alone (floor tracking catches up, and the watch below then follows it).
-function arriveOnNextFloor() {
-  const next = legs.value[legIndex.value + 1]
-  if (!next) return
-  legIndex.value += 1 // before moving the location, so the floor watch below sees it's already handled
-  if (manualLocation.value) manualLocation.value = { ...next.points[0], floor: next.floor }
-  showLeg(legIndex.value)
-}
-
 // The user changed floor (barometer/BLE floor tracking): carry on with that floor's leg.
-// Only real floor-to-floor changes count, not a location appearing or disappearing.
-watch(() => userLocation.value?.floor, (level, previous) => {
-  if (level == null || previous == null || step.value !== 'destination') return
+// Compared with the last floor we knew, so a location that drops out (e.g. in the elevator) and comes back on the
+// other floor still counts (issue #68). A location appearing for the first time doesn't.
+let lastKnownFloor = null
+watch(() => userLocation.value?.floor, level => {
+  if (level == null) return // location lost: keep the last floor we knew
+  const previous = lastKnownFloor
+  lastKnownFloor = level
+  if (previous == null || level === previous || step.value !== 'destination') return
   const index = legs.value.findIndex(leg => leg.floor === level)
   if (index < 0) return
-  if (index === legIndex.value) { // already on it (the button was tapped first): just follow the live arrow again
+  if (index === legIndex.value) { // already on it: just follow the live arrow again
     if (!manualLocation.value) showLeg(index)
     return
   }
@@ -1128,19 +1109,21 @@ function routeView(points) { // centre and zoom that fit the whole route above t
 
 // ---- Turn-by-turn directions ----
 
-// Steps for the current route (utils/directions.ts): each turn and the arrival, with metres from the start
+// Steps for the part of the route you're on (utils/directions.ts): each turn and the arrival, with metres from the
+// start. currentLeg, not route: looking at the other floor shows its part but keeps your directions (issue #67).
 const directions = computed(() => {
-  const ratio = route.value && heightPerWidth.value[route.value.floor]
+  const leg = currentLeg.value
+  const ratio = leg && heightPerWidth.value[leg.floor]
   if (!ratio) return null
-  const end = route.value.next ? 'floor' : 'arrive' // a leg that goes on to another floor ends at the stairs/elevator
-  return buildDirections(route.value.points, route.value.turns, ratio, WIDTH_PER_METER, route.value.startRoom?.outline ?? null, end)
+  const end = leg.next ? 'floor' : 'arrive' // a leg that goes on to another floor ends at the stairs/elevator
+  return buildDirections(leg.points, leg.turns, ratio, WIDTH_PER_METER, leg.startRoom?.outline ?? null, end)
 })
 
 // Your place on the route, updated with each location. Each update only looks a little way on from the last one
 // (utils/directions.ts), so where the line passes close to itself you don't jump to the wrong part of it.
 const routePosition = ref(null) // { x, y, progressM, offRouteM }, or null with no route / no location on the route's floor
 watch([userLocation, directions], ([here, steps], [, oldSteps] = []) => { // = []: no old values on the first run
-  if (!steps || here?.floor !== route.value.floor) { routePosition.value = null; return }
+  if (!steps || here?.floor !== currentLeg.value.floor) { routePosition.value = null; return }
   const previous = steps === oldSteps ? routePosition.value : null // a new route: look along all of it
   routePosition.value = locateOnRoute(steps, here, previous)
 }, { immediate: true })
@@ -1148,7 +1131,7 @@ watch(routePosition, onRoute => { // once per update, so the tracker's clock run
   if (!onRoute) { routeTracker.reset(); onRouteLine.value = false; return }
   onRouteLine.value = routeTracker.update(onRoute.offRouteM, userLocation.value?.timestamp ?? Date.now())
 })
-watch(route, () => routeTracker.reset(), { flush: 'sync' }) // a new route starts off the line until you're near it
+watch(currentLeg, () => routeTracker.reset(), { flush: 'sync' }) // a new route (or the next floor's part) starts off the line until you're near it
 
 
 // What to tell you now (utils/directions.ts): from your place on the route and the way you're facing. Without a
@@ -1172,10 +1155,10 @@ const directionView = computed(() => { // the banner: icon, the action (big) and
     case 'left': return { icon: 'left', action: 'Turn left', detail: now.distanceM < NOW_M ? '' : 'ahead' }
     case 'right': return { icon: 'right', action: 'Turn right', detail: now.distanceM < NOW_M ? '' : 'ahead' }
     case 'around': return { icon: 'around', action: 'Turn around', detail: 'the route is behind you' }
-    case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: `${route.value.room.label} is ahead` }
-    case 'arrived': return { icon: 'arrive', action: 'You\'ve arrived', detail: route.value.room.label }
+    case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: `${currentLeg.value.room.label} is ahead` }
+    case 'arrived': return { icon: 'arrive', action: 'You\'ve arrived', detail: currentLeg.value.room.label }
     case 'floor': { // end of this floor's leg: the stairs/elevator to the next one
-      const { connector, toFloor } = route.value.next
+      const { connector, toFloor } = currentLeg.value.next
       return { icon: connector.kind, action: `Take the ${connector.name}`, detail: `to Level ${toFloor} · ${soon}` }
     }
     default: return { // 'to-route': off the line, so point back to it
@@ -1190,7 +1173,7 @@ const thenView = computed(() => { // the chip under the banner: the step after a
   const now = instruction.value
   if (!now?.then || !['exit', 'left', 'right'].includes(now.action)) return null
   const { type } = now.then
-  if (type === 'floor') return { icon: route.value.next.connector.kind, text: `take the ${route.value.next.connector.name}` }
+  if (type === 'floor') return { icon: currentLeg.value.next.connector.kind, text: `take the ${currentLeg.value.next.connector.name}` }
   return { icon: type, text: type === 'arrive' ? 'arrive' : `turn ${type}` }
 })
 
