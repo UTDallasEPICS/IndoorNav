@@ -35,7 +35,7 @@ cad-source/SPN-level-1.dwg   (private, gitignored — never commit)
        └─ scripts/cad-to-svg.py ─► public/maps/spn-level1.svg        (only navigation layers: walls, doors, stairs, glass, room labels)
                                 └► public/maps/spn-level1-rooms.json  ([{ number, name, x, y }])
 public/data/SPN-level1.txt                544 × 848 grid of 0/1 cells (0 = open, 1 = wall) that the app routes on for level 1 (Map generation workstream)
-public/data/SPN-level2.txt         same format, level 2 (added 2026-10-30; the source picture included furniture, so rooms contain extra wall cells)
+public/data/SPN-level2.txt         same format, level 2 (Bao's 2026-12 grid: walls only, no furniture)
 public/data/spn-level1-grid.json   226 × 478 matrix, not used by the app (ask Bao before relying on or deleting it)
 ```
 
@@ -48,6 +48,9 @@ public/data/spn-level1-grid.json   226 × 478 matrix, not used by the app (ask B
 - The grids don't share the SVGs' frame: `GRID_BOUNDS` in `shared/grid-map.js` gives, per floor, the grid rows/columns
   where the map's 0–1 edges fall. Re-fit a floor with `scripts/fit-grid-bounds.py` if its grid or SVG is regenerated.
   `scripts/navigation.py` (the Python reference A\*) reads the level 1 file.
+- The grid files are walls as built: the location dot uses them too. Places routes must avoid (the atrium drop,
+  the restricted 1.7xx wellness wing and 2.203 laser lab, a locked door on level 2) go in `BLOCKED_AREAS` in
+  `app/utils/blocked-areas.ts`, never as walls drawn into the grid.
 
 ### Runtime pipeline (target design, per the ADR)
 
