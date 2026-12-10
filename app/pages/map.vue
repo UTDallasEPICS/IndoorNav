@@ -151,16 +151,18 @@
       </div>
     </main>
 
-    <!-- Legend button, top left (the floor switcher has the top right). Opens the legend panel. -->
+    <!-- Settings button, top left (the floor switcher has the top right). Opens the settings panel. -->
     <button
-      class="legend-button"
+      class="settings-button"
       type="button"
-      :aria-pressed="legendOpen"
-      aria-label="Map legend"
-      @click="legendOpen = !legendOpen"
+      :aria-pressed="settingsOpen"
+      aria-label="Settings"
+      @click="settingsOpen = !settingsOpen"
     > <!-- tap again to close -->
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
-      Legend
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg> <!-- gear only; aria-label="Settings" names it for screen readers -->
     </button>
 
     <!-- Floor switcher, top right. Outside <main> so taps don't start a map drag. -->
@@ -185,7 +187,7 @@
         <DirectionIcon :type="directionView.icon" class="direction-card-icon" /> <!-- components/DirectionIcon.vue -->
         <div>
           <div class="direction-action">{{ directionView.action }}</div> <!-- what to do: the big text -->
-          <div class="direction-detail">{{ directionView.detail }}</div> <!-- how far, in steps: small -->
+          <div v-if="directionView.detail" class="direction-detail">{{ directionView.detail }}</div> <!-- "ahead", or where: small; none when the turn is right here -->
         </div>
       </div>
       <div v-if="thenView" class="direction-then">
@@ -280,6 +282,9 @@
           </div>
           <button class="end-button" type="button" @click="endNavigation">End</button>
         </div>
+        <button v-if="!started" class="primary-button start-button" type="button" :disabled="!arrowLocation" @click="startNavigating">
+          Start
+        </button> <!-- the route is on screen until you tap this; then the map zooms in to your arrow and follows it -->
       </template>
 
       <template v-else> <!-- destination search -->
@@ -332,27 +337,27 @@
               @mousedown.prevent
               @click="pickSuggestion(room)"
             > <!-- mousedown.prevent keeps the input focused, so the tap isn't lost to blur -->
-              {{ room.label }}<span v-if="room.floor !== 1" class="suggestion-floor">Level {{ room.floor }}</span>
+              <span class="suggestion-label">{{ room.label }}</span><span v-if="room.floor !== 1" class="suggestion-floor">Level {{ room.floor }}</span> <!-- a long name ends in "…" instead of wrapping -->
             </li>
           </ul>
 
           <p v-if="destinationError" class="destination-error">{{ destinationError }}</p>
 
-          <!-- Accessible routes: only the elevator between floors (useFloorRoute's preference). Same switch as the legend's. -->
-          <label class="avoid-stairs">
-            <span>Avoid stairs</span>
-            <input v-model="avoidStairs" type="checkbox" role="switch">
-          </label>
-
-          <button class="primary-button" type="submit" :disabled="routeLoading || !destination.trim()">
+          <button v-show="!showSuggestions" class="primary-button" type="submit" :disabled="routeLoading || !destination.trim()">
             {{ routeLoading ? 'Finding route…' : 'Find Route' }} <!-- button text changes while the route is being found -->
           </button>
         </form>
       </template>
     </section>
 
-    <!-- Legend panel slides up over the sheet (components/MapLegend.vue) -->
-    <MapLegend v-model:shown="legendShown" :open="legendOpen" :rows="legendRows(legendEntries)" @close="legendOpen = false" /> <!-- v-model:shown: the panel's switch turns legendShown on/off -->
+    <!-- Settings panel slides up over the sheet: avoid stairs, permissions, legend (components/SettingsPanel.vue) -->
+    <SettingsPanel
+      v-model:shown="legendShown"
+      v-model:avoid-stairs="avoidStairs"
+      :open="settingsOpen"
+      :rows="legendRows(legendEntries)"
+      @close="settingsOpen = false"
+    /> <!-- v-model:...: the panel's switches change legendShown and avoidStairs here -->
   </div>
 </template>
 
@@ -381,8 +386,8 @@ const formatSpeed = speed => (speed == null ? '– m/s' : `${speed >= 0 ? '+' : 
 const mapContainer = ref(null) // ref(): a value the page reacts to; read/write it as .value. Here Vue fills it with the <main ref="mapContainer"> element
 const mapImage = ref(null) // the <img> floor plan
 const sheet = ref(null) // the bottom sheet <section>
-const legendOpen = ref(false) // legend panel showing (Legend button, top left)
-const legendShown = ref(true) // legend colours drawn on the map; the switch in the legend panel turns them off
+const settingsOpen = ref(false) // settings panel showing (Settings button, top left)
+const legendShown = ref(false) // legend colours drawn on the map: off until the Legend switch in the settings panel turns them on
 const directionBar = ref(null) // the turn-by-turn banner at the top while a route is showing
 
 const error = ref('') // shown on screen whenever it isn't empty
@@ -585,9 +590,26 @@ function goToMyLocation() {
   showPoint(arrowLocation.value ?? startPoint.value, startScale())
 }
 
-// Keep the arrow centred as live fixes come in, until the user drags the map away
+// Keep the arrow centred as live fixes come in. After the user drags the map away (or while the route overview shows),
+// the map stays put until the arrow nears the edge of the screen; then it follows the arrow again, so it never walks off.
+const RESUME_AFTER_MS = 5000 // right after a drag the user is looking around: don't pull the map back yet
+const EDGE_MARGIN = 48 // px; closer than this to the edge of the visible map counts as leaving it
+let lastUserMove = 0 // when the user last dragged, pinched or scrolled the map (Date.now())
+
+function arrowOnScreen(point) { // is the arrow inside the visible map: below the top buttons/banner, above the sheet
+  const { clientWidth, clientHeight } = mapContainer.value
+  const top = directionBar.value ? directionBar.value.offsetTop + directionBar.value.offsetHeight : 70 // the banner, or the Settings/floor buttons
+  const x = toScreenX(point.x), y = toScreenY(point.y)
+  return x >= EDGE_MARGIN && x <= clientWidth - EDGE_MARGIN && y >= top + EDGE_MARGIN && y <= clientHeight - sheetHeight.value - EDGE_MARGIN
+}
+
 watch(() => ready.value && shownArrow.value, point => { // the arrow as drawn, so the view moves with it along the route
-  if (!point || !following.value || step.value === 'pick' || isPanning.value) return
+  if (!point || step.value === 'pick' || isPanning.value) return
+  if (!following.value) {
+    if (animationFrame) return // the map is gliding somewhere (route overview, compass button): judge once it's there
+    if (Date.now() - lastUserMove < RESUME_AFTER_MS || (point.floor === mapFloor.value && arrowOnScreen(point))) return // still in view (or just dragged): leave the map where it is
+    following.value = true // about to leave the screen: follow it again
+  }
   followPoint(point) // chase, not flyTo: fixes arrive many times a second and a restarted flyTo never gets going
 })
 
@@ -686,6 +708,7 @@ function clearRoute() {
   selectedRoom.value = null
   route.value = null
   destinationError.value = ''
+  started.value = false // no route, no Start state
 }
 
 // ---- Smooth movement ----
@@ -815,17 +838,17 @@ function toLocal(event) {
 
 function handleWheel(event) {
   stopAnimation()
+  lastUserMove = Date.now()
   const { x, y } = toLocal(event)
   // exp() gives smooth zooming for both mouse wheels and trackpads
   zoomAt(Math.exp(-event.deltaY * 0.0015), x, y)
 }
 
-// ---- Drag to pan (1 finger), pinch to zoom (2 fingers), double-tap to zoom ----
+// ---- Drag to pan (1 finger), pinch to zoom (2 fingers) ----
 
 const pointers = new Map() // pointerId -> { x, y }
 let lastPinch = null // { distance, midX, midY }
-let tapStart = null // { x, y, time } of the current single-finger press
-let lastTap = null // { x, y, time } of the previous completed tap
+let tapStart = null // { x, y, time } of the current single-finger press; null once it moves, so it's a drag (marking uses this)
 
 function pinchInfo() {
   const [a, b] = [...pointers.values()]
@@ -838,7 +861,7 @@ function pinchInfo() {
 
 function onPointerDown(event) { // finger or mouse pressed on the map
   stopAnimation()
-  following.value = false // the user is looking around; the compass button brings the dot back
+  // following stays on for a tap; it stops once this turns out to be a drag or pinch (onPointerMove)
   // Close the keyboard when the user goes back to the map
   document.activeElement?.blur()
 
@@ -849,7 +872,10 @@ function onPointerDown(event) { // finger or mouse pressed on the map
 
   isPanning.value = true
   tapStart = pointers.size === 1 ? { ...point, time: event.timeStamp } : null
-  if (pointers.size === 2) lastPinch = pinchInfo()
+  if (pointers.size === 2) {
+    lastPinch = pinchInfo()
+    following.value = false // pinching: the user is looking around; the map follows again if the arrow nears the edge
+  }
 }
 
 function onPointerMove(event) { // finger or mouse moved: pan, or pinch-zoom with two fingers
@@ -862,7 +888,9 @@ function onPointerMove(event) { // finger or mouse moved: pan, or pinch-zoom wit
   // Moving more than a few pixels means it's a drag, not a tap
   if (tapStart && Math.hypot(current.x - tapStart.x, current.y - tapStart.y) > 10) {
     tapStart = null
+    following.value = false // a drag: the user is looking around; the map follows again if the arrow nears the edge
   }
+  if (!tapStart) lastUserMove = Date.now() // dragging or pinching: hold off pulling the map back to the arrow
 
   if (marking.value && !tapStart) marking.value.moved = true // a drag, not a tap
   if (pointers.size === 1) {
@@ -878,24 +906,10 @@ function onPointerMove(event) { // finger or mouse moved: pan, or pinch-zoom wit
   }
 }
 
-function onPointerUp(event) { // finger or mouse lifted: also detects double-taps
+function onPointerUp(event) { // finger or mouse lifted (no double-tap zoom: quick taps kept zooming in by accident)
   pointers.delete(event.pointerId)
   lastPinch = pointers.size === 2 ? pinchInfo() : null
   isPanning.value = pointers.size > 0 // drop the marker once every finger is up
-
-  if (tapStart && event.type === 'pointerup' && event.timeStamp - tapStart.time < 250) {
-    const isDoubleTap =
-      lastTap &&
-      tapStart.time - lastTap.time < 300 &&
-      Math.hypot(tapStart.x - lastTap.x, tapStart.y - lastTap.y) < 30
-
-    if (isDoubleTap) {
-      zoomAt(2, tapStart.x, tapStart.y)
-      lastTap = null
-    } else {
-      lastTap = tapStart
-    }
-  }
   tapStart = null
 }
 
@@ -907,6 +921,8 @@ const selectedRoom = ref(null) // the room the pin is shown on (null = no pin)
 const route = ref(null) // the leg on screen (useFloorRoute): { points: [{ x, y }, ...], turns, floor, room, startRoom, next } in map fractions; null = no line
 const routeLoading = ref(false) // true while the route is being found (disables the button)
 const ROUTE_PADDING = 40 // px kept around the route when zooming to fit it
+const started = ref(false) // Start pressed for this route: hides the button; Find Route and End reset it
+const NAV_ZOOM = 1 // zoom once you start, × the starting zoom (1 = same as when the map opens, about 15 m across the screen; higher = closer)
 
 const routePoints = computed(() => // "x1,y1 x2,y2 ..." for the <polyline>
   route.value.points.map(({ x, y }) => `${x},${y}`).join(' ')
@@ -1035,6 +1051,7 @@ async function findRoute() { // "Find Route" button: find the room, work out the
   stopAnimation() // if a previous search is still gliding, place its pin now
   selectedRoom.value = null // old pin shrinks away while the map glides
   route.value = null // old route goes away while the new one is found
+  started.value = false // the new route waits for Start again
 
   const start = userLocation.value && { x: userLocation.value.x, y: userLocation.value.y, floor: userLocation.value.floor }
   if (!start) {
@@ -1061,6 +1078,14 @@ async function findRoute() { // "Find Route" button: find the room, work out the
   flyTo(view.x, view.y, view.scale, () => {
     selectedRoom.value = room // arrived: the new pin bursts in on screen
   })
+}
+
+function startNavigating() { // "Start" button: zoom in on your arrow and keep it centred as you walk
+  const here = arrowLocation.value
+  if (!here) return
+  started.value = true
+  following.value = true // the follow watch keeps the arrow centred from now on
+  showPoint(here, Math.min(maxScale.value, startScale() * NAV_ZOOM))
 }
 
 function routeView(points) { // centre and zoom that fit the whole route above the sheet
@@ -1108,6 +1133,7 @@ watch(routePosition, onRoute => { // once per update, so the tracker's clock run
 })
 watch(currentLeg, () => routeTracker.reset(), { flush: 'sync' }) // a new route (or the next floor's part) starts off the line until you're near it
 
+
 // What to tell you now (utils/directions.ts): from your place on the route and the way you're facing. Without a
 // location on the route's floor, from the start of the route.
 const instruction = computed(() => {
@@ -1117,26 +1143,19 @@ const instruction = computed(() => {
   return instructionAt(directions.value, here, onRoute, routePosition.value ? userLocation.value.headingDeg ?? null : null) // the heading (live location only) says "turn around"
 })
 
-// Distances are shown in steps: easier to picture than metres while walking, but kept small next to the action
-const STEP_LENGTH_M = 0.7 // an average walking step (the PDR's steps are 0.5–0.9 m)
-function formatSteps(m) {
-  const steps = Math.max(1, Math.round(m / STEP_LENGTH_M))
-  const shown = steps > 20 ? Math.round(steps / 5) * 5 : steps // nobody counts past 20: round to 5s
-  return `${shown} ${shown === 1 ? 'step' : 'steps'}`
-}
-
+// No step counts: "ahead" while a turn is still coming; at the turn (within NOW_M) just the action, e.g. "Turn left"
 const TO_ROUTE_TEXT = { left: 'Turn left to the route', right: 'Turn right to the route', straight: 'Walk to the route' }
 
-const directionView = computed(() => { // the banner: icon, the action (big) and how far (small)
+const directionView = computed(() => { // the banner: icon, the action (big) and "ahead" or where (small)
   const now = instruction.value
   if (!now) return null
-  const soon = now.distanceM < NOW_M ? 'now' : `in ${formatSteps(now.distanceM)}`
+  const soon = now.distanceM < NOW_M ? 'now' : 'ahead'
   switch (now.action) {
-    case 'exit': return { icon: 'exit', action: 'Exit the room', detail: now.distanceM < NOW_M ? 'the door is here' : `door in ${formatSteps(now.distanceM)}` }
-    case 'left': return { icon: 'left', action: 'Turn left', detail: soon }
-    case 'right': return { icon: 'right', action: 'Turn right', detail: soon }
+    case 'exit': return { icon: 'exit', action: 'Exit the room', detail: now.distanceM < NOW_M ? 'the door is here' : 'the door is ahead' }
+    case 'left': return { icon: 'left', action: 'Turn left', detail: now.distanceM < NOW_M ? '' : 'ahead' }
+    case 'right': return { icon: 'right', action: 'Turn right', detail: now.distanceM < NOW_M ? '' : 'ahead' }
     case 'around': return { icon: 'around', action: 'Turn around', detail: 'the route is behind you' }
-    case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: soon }
+    case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: `${currentLeg.value.room.label} is ahead` }
     case 'arrived': return { icon: 'arrive', action: 'You\'ve arrived', detail: currentLeg.value.room.label }
     case 'floor': { // end of this floor's leg: the stairs/elevator to the next one
       const { connector, toFloor } = currentLeg.value.next
@@ -1145,7 +1164,7 @@ const directionView = computed(() => { // the banner: icon, the action (big) and
     default: return { // 'to-route': off the line, so point back to it
       icon: now.side ?? 'straight',
       action: TO_ROUTE_TEXT[now.side] ?? 'Back to the route',
-      detail: `${formatSteps(now.distanceM)} away`
+      detail: 'follow the line on the map'
     }
   }
 })
@@ -1528,15 +1547,16 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 
 /* ---------------- CONTROLS ---------------- */
 
-.legend-button {
+.settings-button {
   position: absolute;
   top: max(16px, env(safe-area-inset-top)); /* same height as the floor toggle */
   left: 16px;
-  height: 46px; /* matches the floor toggle (36px buttons + padding + border) */
+  width: 46px; /* round: same height as the floor toggle (36px buttons + padding + border) */
+  height: 46px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 16px 0 12px;
+  justify-content: center; /* gear in the middle */
+  padding: 0;
   border: 1px solid var(--color-border);
   border-radius: 999px;
   background: var(--color-surface);
@@ -1549,16 +1569,16 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   transition: background 0.2s ease;
 }
 
-.legend-button svg {
-  width: 18px;
-  height: 18px;
+.settings-button svg {
+  width: 22px; /* a bit bigger now that it's on its own */
+  height: 22px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
   stroke-linecap: round;
 }
 
-.legend-button[aria-pressed='true'] { /* lime while the panel is open */
+.settings-button[aria-pressed='true'] { /* lime while the panel is open */
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: var(--color-on-primary);
@@ -1815,6 +1835,10 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   filter: brightness(0.94);
 }
 
+.start-button {
+  margin-top: 14px; /* space under the "Going to" row */
+}
+
 /* ---------------- BOTTOM SHEET ---------------- */
 
 .sheet {
@@ -1868,6 +1892,7 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 }
 
 .destination-form {
+  --suggestion-height: 40px; /* one row of the room list */
   display: flex;
   flex-direction: column;
 }
@@ -1892,8 +1917,9 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 }
 
 .suggestions {
-  max-height: 200px;
-  margin: -10px 0 16px;
+  order: -1; /* above the input, so the input sits right on the keyboard (the form is a flex column) */
+  max-height: calc(2 * var(--suggestion-height) + 8px); /* two rooms, then scroll; 8px = the list's top + bottom padding */
+  margin: 0 0 4px;
   padding: 4px 0;
   overflow-y: auto;
   overscroll-behavior: contain; /* scrolling the list doesn't drag the page */
@@ -1906,15 +1932,23 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 
 .suggestion {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px;
+  height: var(--suggestion-height); /* fixed, so the list shows exactly two */
+  padding: 0 14px;
   font-size: 15px;
   cursor: pointer;
 }
 
 .suggestion:active {
   background: var(--color-border);
+}
+
+.suggestion-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .suggestion-floor {
@@ -1929,52 +1963,11 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   font-size: 13px;
 }
 
-.avoid-stairs { /* "Avoid stairs [switch]" above Find Route */
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: -4px 0 16px;
-  font-size: 15px;
-  cursor: pointer;
-}
 
-.avoid-stairs input { /* a phone-style switch drawn from the checkbox, like the legend's */
-  appearance: none;
-  position: relative;
-  width: 44px;
-  height: 26px;
-  margin: 0;
-  border-radius: 999px;
-  background: var(--color-border);
-  cursor: pointer;
-  transition: background 0.2s ease;
-}
 
-.avoid-stairs input::after { /* the knob */
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--color-surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-  transition: transform 0.2s ease;
-}
 
-.avoid-stairs input:checked {
-  background: var(--color-primary);
-}
 
-.avoid-stairs input:checked::after {
-  transform: translateX(18px);
-}
 
-.avoid-stairs input:focus-visible {
-  outline: 2px solid var(--color-text);
-  outline-offset: 2px;
-}
 
 .primary-button {
   width: 100%;

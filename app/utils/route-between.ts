@@ -4,7 +4,7 @@ import { cellToMap, mapToCell } from '#shared/grid-map'
 import { parseGrid, findPath, type Grid } from './astar'
 import { blockAreas } from './blocked-areas'
 import { nearestOpenCell } from './nearest-open-cell'
-import { detectTurns, type Turn } from './turn-detection'
+import { detectTurns, mergeTurns, type Turn } from './turn-detection'
 
 type MapPoint = { x: number, y: number } // fractions (0–1) of the floor plan, like the rooms' x/y
 
@@ -56,6 +56,6 @@ export async function routeBetween(start: MapPoint, destination: MapPoint, floor
   if (!path) throw new Error('No path exists between the start and destination.')
   return {
     points: path.map(cell => cellToMap(cell, floor)), // each cell -> { x, y } on that floor's map
-    turns: detectTurns(path) // on the grid cells, like scripts/turn_detection.py; one point per cell, so the indexes match
+    turns: mergeTurns(path, detectTurns(path)) // on the grid cells, like scripts/turn_detection.py, then tidied (no split corners or sidesteps); one point per cell, so the indexes match
   }
 }

@@ -63,3 +63,29 @@ export function detectTurns(cells: readonly Cell[], window = TURN_WINDOW, thresh
   closeGroup()
   return turns
 }
+
+export const MERGE_CELLS = 10 // same-way turns this close (path points, ~1.5 m) are one corner; further apart they're real separate turns
+
+/**
+ * Tidies detectTurns' output for walking directions (detectTurns itself stays like the Python). detectTurns can split
+ * one corner in two when a single point in the middle dips under the threshold ("left 50°" twice, 3 points apart),
+ * which shows as "Turn left, then turn left". Runs of same-way turns within `gap` points become one turn, at the
+ * sharpest point, with the run's whole change of heading. Left-then-right pairs are kept: dropping them loses real corners.
+ */
+export function mergeTurns(cells: readonly Cell[], turns: readonly Turn[], gap = MERGE_CELLS, window = TURN_WINDOW): Turn[] {
+  const angles = stepAngles(cells)
+  const merged: Turn[] = []
+  for (let i = 0; i < turns.length;) {
+    let j = i
+    while (j + 1 < turns.length && turns[j + 1]!.direction === turns[i]!.direction && turns[j + 1]!.index - turns[j]!.index <= gap) j++ // the run of close same-way turns from i
+    const run = turns.slice(i, j + 1)
+    i = j + 1
+    if (run.length === 1) { merged.push(run[0]!); continue } // on its own: kept as it is
+
+    const first = run[0]!.index, last = run[run.length - 1]!.index
+    const net = Math.abs(angleChange(averageAngle(angles.slice(Math.max(0, first - window), first)), averageAngle(angles.slice(last, last + window)))) // heading before the run vs after it
+    const sharpest = run.reduce((best, t) => (t.angle > best.angle ? t : best)) // where the bend is tightest
+    merged.push({ ...sharpest, angle: Math.max(net, sharpest.angle) }) // same direction; the angle of the whole corner
+  }
+  return merged
+}

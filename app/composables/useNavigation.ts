@@ -3,7 +3,8 @@
 // Everything stays on the phone (C02).
 
 import { Capacitor } from '@capacitor/core'
-import { reactive, readonly, ref } from 'vue'
+import { BleClient } from '@capacitor-community/bluetooth-le'
+import { computed, reactive, readonly, ref } from 'vue'
 import { listBeacons } from '~/db/beacons'
 import { listFloors } from '~/db/floors'
 import { GRID_BOUNDS } from '#shared/grid-map'
@@ -82,6 +83,24 @@ let lastHeardAt = 0 // when we last had a position, or when scanning started
 let service: LocationService | null = null
 let staleTimer: ReturnType<typeof setInterval> | null = null
 let users = 0
+
+// Permission rows in the Settings panel, worked out from what the providers report
+type PermissionState = 'on' | 'off' | 'denied' | 'checking' | 'unavailable'
+const bluetoothState = computed<PermissionState>(() => {
+  const state = locationStatus.value
+  if (state === 'running') return 'on'
+  if (state === 'permission-denied') return 'denied' // "Don't Allow" at the popup (iOS: BLE permission denied)
+  if (state === 'idle' || state === 'starting') return 'checking'
+  if (/turned off/i.test(locationMessage.value)) return 'off' // allowed, but Bluetooth itself is off (capacitorScanner.ts)
+  return 'unavailable' // not in the app, or no beacons
+})
+const motionState = computed<PermissionState>(() => {
+  if (!Capacitor.isNativePlatform()) return 'unavailable' // desktop browser: no sensors at all
+  if (barometerStatus.value === 'permission-denied' || motionStatus.value === 'permission-denied') return 'denied' // iOS Motion & Fitness refused
+  if (barometerStatus.value === 'running') return 'on'
+  if (barometerStatus.value === 'idle' || barometerStatus.value === 'starting') return 'checking'
+  return 'unavailable' // no barometer on this phone (Android ones need no permission)
+})
 
 export function useNavigation() {
   /** Starts BLE positioning, aided by steps + compass (a no-op off-device). Call it from a user tap. Failures show up in locationStatus, not as errors. */
@@ -201,6 +220,30 @@ export function useNavigation() {
     await service.restartMotion()
   }
 
+  /** Starts positioning over, e.g. after the user turned Bluetooth or a permission on in Settings */
+  async function restartLocation() {
+    const holders = users
+    users = 1 // so stopLocation really stops, whoever else is using it
+    await stopLocation()
+    await startLocation()
+    users = holders
+  }
+
+  /** Opens this app's page in the phone's Settings: the only place to allow a permission that was refused at its popup */
+  async function openAppSettings() {
+    if (!Capacitor.isNativePlatform()) return
+    await BleClient.openAppSettings()
+  }
+
+  /** "Turn on" for Bluetooth: Android can switch the radio on in place; a refused permission needs the Settings page */
+  async function fixBluetooth() {
+    if (bluetoothState.value === 'off' && Capacitor.getPlatform() === 'android') {
+      try { await BleClient.requestEnable() } catch { return } // Android's "Allow this app to turn on Bluetooth?" dialog; No = nothing to do
+      return restartLocation()
+    }
+    await openAppSettings()
+  }
+
   /** TEST BRANCH ONLY: switches the step filter, restarting positioning if it's running so the new filter takes over */
   async function setStepFilterKind(kind: StepFilterKind) {
     if (kind === stepFilterKind.value) return
@@ -270,6 +313,11 @@ export function useNavigation() {
     resetDiagnostics: () => { diagnostics.reset(); checkpoints.value = []; debugLog?.log.log('checkpoint.reset') }, // TEST BRANCH ONLY
     startLocation,
     stopLocation,
+    restartLocation,
+    bluetoothState, // for the Settings panel: 'on', 'off' (radio off), 'denied', 'checking' or 'unavailable'
+    motionState, // same, for Motion & Fitness (the barometer's permission on iOS)
+    fixBluetooth,
+    openAppSettings,
     canRoute,
     routeTo
   }

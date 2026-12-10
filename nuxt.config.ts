@@ -28,7 +28,7 @@ export default defineNuxtConfig({
       meta: [
         // viewport-fit=cover lets the app draw under the notch; the
         // env(safe-area-inset-*) paddings in the CSS keep content clear of it
-        { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
+        { name: 'viewport', content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover' }, // no page zoom (double-tap or pinch): the map has its own zoom, and the app's WebView honours this
         { name: 'theme-color', content: '#ffffff' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
         { name: 'mobile-web-app-capable', content: 'yes' },

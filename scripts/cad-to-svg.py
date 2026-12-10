@@ -240,6 +240,7 @@ def put_labels_in_rooms(msp, matches):
 
 WALL_LAYERS = KEEP_LAYERS - {"A-ROOM NUMBER", "A-DOOR", "A-STAIR", "A-STAIRS", "A-FLOR"}  # walls, columns, windows and glass (one fill colour for all)
 DOOR_LAYERS = {"A-DOOR"}  # loose door-frame lines close the end of a wall at a doorway; the doors themselves are never filled
+SHOW_DOORS = False  # False: doors aren't drawn (a cleaner map); they still help close wall ends and still count in the map's frame
 WALL_MAX_THICKNESS = 24  # inches: a closed shape thinner than this is a wall
 WALL_FILL = "#55565e"  # dark grey, under the black lines
 WALL_END_GAP = 10  # inches: two loose line ends this close are the two faces of one wall, so its end is closed
@@ -542,7 +543,7 @@ def main(src, svg_dst, rooms_dst=None):
     put_labels_in_rooms(msp, leaders)  # small rooms: number inside the room, no leader line
     fills, joins = fill_walls(msp)  # solid walls; also takes the columns out of the drawing
 
-    backend = render(KEEP_LAYERS)  # what the map shows
+    backend = render(KEEP_LAYERS if SHOW_DOORS else KEEP_LAYERS - DOOR_LAYERS)  # what the map shows
     page = layout.Page(0, 0, layout.Units.inch, margins=layout.Margins.all(0))
     text = backend.get_string(page, render_box=content)
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { detectTurns } from './turn-detection'
+import { detectTurns, mergeTurns } from './turn-detection'
 
 type Cell = [number, number]
 
@@ -49,5 +49,28 @@ describe('detectTurns', () => {
     })
     const turns = detectTurns(path).map(t => ({ cell: path[t.index], direction: t.direction, angle: Math.round(t.angle * 10) / 10 }))
     expect(turns).toEqual(expected)
+  })
+})
+
+describe('mergeTurns', () => {
+  const corner = walk([0, 0], ['down', 20], ['right', 20]) // one left corner at point 20
+
+  it('joins one corner that detectTurns split in two', () => {
+    const split = [{ index: 19, direction: 'left', angle: 50 }, { index: 22, direction: 'left', angle: 55 }] as const // a point between dipped under the threshold
+    const merged = mergeTurns(corner, [...split])
+    expect(merged).toHaveLength(1)
+    expect(merged[0]).toMatchObject({ index: 22, direction: 'left' }) // at the sharper of the two
+    expect(merged[0]!.angle).toBeCloseTo(90) // the whole corner, not half of it
+  })
+
+  it('keeps same-way turns that are far apart', () => {
+    const path = walk([60, 0], ['up', 20], ['right', 20], ['down', 20]) // right, then right again 20 points on
+    const turns = detectTurns(path)
+    expect(mergeTurns(path, turns).map(t => t.index)).toEqual([20, 40])
+  })
+
+  it('keeps a left followed by a right, even close together', () => {
+    const turns = [{ index: 20, direction: 'left', angle: 60 }, { index: 26, direction: 'right', angle: 60 }] as const
+    expect(mergeTurns(corner, [...turns])).toHaveLength(2)
   })
 })
