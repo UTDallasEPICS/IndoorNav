@@ -28,7 +28,7 @@ export type ShownRoute<Room = unknown> = RouteLeg & Trip<Room>
 export function useFloorRoute<Room>(route: Ref<ShownRoute<Room> | null>, mapFloor: Ref<number | null>) {
   const legs = shallowRef<RouteLeg[]>([]) // start to destination; empty = no route
   const legIndex = ref(0) // the leg the user is on
-  let trip: Trip<Room> | null = null
+  const trip = shallowRef<Trip<Room> | null>(null)
 
   // Remembered on the phone, so someone who can't use stairs sets "Avoid stairs" once (C02: never leaves the device)
   const preference = ref<FloorChangePreference>(loadPreference())
@@ -46,14 +46,20 @@ export function useFloorRoute<Room>(route: Ref<ShownRoute<Room> | null>, mapFloo
   /** Leg `index` as the page's route: the destination room on every leg, the starting room only on the first. */
   function shown(index: number): ShownRoute<Room> | null {
     const leg = legs.value[index]
-    if (!leg || !trip) return null
-    return { ...leg, room: trip.room, startRoom: index === 0 ? trip.startRoom : null }
+    if (!leg || !trip.value) return null
+    return { ...leg, room: trip.value.room, startRoom: index === 0 ? trip.value.startRoom : null }
   }
+
+  /**
+   * The leg for the floor the user is on, for the directions banner. `route` is the leg drawn on the map, which
+   * follows the floor on screen: previewing the other floor shows its leg but keeps these directions (issue #67).
+   */
+  const currentLeg = computed(() => shown(legIndex.value))
 
   /** Show a new route, starting on its first leg. */
   function setLegs(newLegs: RouteLeg[], newTrip: Trip<Room>) {
     legs.value = newLegs
-    trip = newTrip
+    trip.value = newTrip
     legIndex.value = 0
     route.value = shown(0)
   }
@@ -65,7 +71,7 @@ export function useFloorRoute<Room>(route: Ref<ShownRoute<Room> | null>, mapFloo
   })
 
   // The page drops its route (clearRoute, a new search): drop the legs too. 'sync' so it can't wipe a newer route.
-  watch(route, value => { if (!value) { legs.value = []; trip = null; legIndex.value = 0 } }, { flush: 'sync' })
+  watch(route, value => { if (!value) { legs.value = []; trip.value = null; legIndex.value = 0 } }, { flush: 'sync' })
 
-  return { legs, legIndex, preference, planLegs, setLegs }
+  return { legs, legIndex, currentLeg, preference, planLegs, setLegs }
 }
