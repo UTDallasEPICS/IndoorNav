@@ -235,8 +235,11 @@ Decision drivers to respect:
     team), bundle ID `edu.utdallas.epics.indoornav`. `ITSAppUsesNonExemptEncryption` = false is set in Info.plist.
   - 2026-12-07: `project.pbxproj` now signs as NPTS ("Non-Profit Technical Support", team `QDPA7JT4YP`) with the store
     bundle ID; the App ID is registered there. To build to a phone, join the NPTS team and get the phone registered
-    (Xcode registers it when you run on it). Testing with a personal team means changing team + bundle ID locally
-    and not committing it. Store listing and screenshots: `store/README.md`.
+    (Xcode registers it when you run on it). Store listing and screenshots: `store/README.md`.
+  - 2026-12-10: the team and bundle ID now live in `ios/Signing.xcconfig`, not `project.pbxproj` (a personal team
+    got committed in PR #72). To build with a personal team, copy `ios/Signing.local.xcconfig.example` to
+    `ios/Signing.local.xcconfig` (gitignored) and set it there; don't pick a team in Xcode's Signing & Capabilities
+    tab, which writes it back into `project.pbxproj`.
   - 2026-12-07: Android release signing (`android/keystore.properties`, gitignored) and Play listing assets added; a
     signed bundle built with JDK 21 and ran on an emulator. Play developer account not yet settled; Bluetooth and
     floor detection not yet tested on an Android phone. Build steps: `store/README.md`.
