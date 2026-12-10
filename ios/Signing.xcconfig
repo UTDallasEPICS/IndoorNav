@@ -1,0 +1,8 @@
+// iOS signing for every build: UTD's NPTS team and the store bundle ID (CLAUDE.md, store/README.md).
+// Don't change these here or in Xcode's Signing & Capabilities tab: that rewrites project.pbxproj.
+// To build to your own phone with a personal team, copy Signing.local.xcconfig.example to
+// Signing.local.xcconfig (gitignored) and set your team and bundle ID there.
+DEVELOPMENT_TEAM = QDPA7JT4YP
+PRODUCT_BUNDLE_IDENTIFIER = edu.utdallas.epics.indoornav
+
+#include? "Signing.local.xcconfig"

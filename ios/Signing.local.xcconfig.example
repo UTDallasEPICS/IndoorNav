@@ -1,0 +1,5 @@
+// Copy to Signing.local.xcconfig (gitignored) to build to your own phone with a personal Apple team.
+// Your team ID: Xcode > Settings > Accounts, or developer.apple.com > Membership.
+// The bundle ID must differ from the store one, since that App ID belongs to the NPTS team.
+DEVELOPMENT_TEAM = YOURTEAMID
+PRODUCT_BUNDLE_IDENTIFIER = yourname.edu.utdallas.epics.indoornav
