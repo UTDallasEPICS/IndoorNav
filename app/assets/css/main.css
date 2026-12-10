@@ -95,6 +95,6 @@ input {
   }
 }
 
-button {
-  touch-action: manipulation; /* removes the 300ms tap delay */
+* {
+  touch-action: manipulation; /* everywhere, not just buttons: no double-tap zoom (and no 300ms tap delay); the map sets its own touch-action: none */
 }
