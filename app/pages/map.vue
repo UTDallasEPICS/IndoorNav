@@ -162,8 +162,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="3" />
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-      </svg> <!-- gear -->
-      Settings
+      </svg> <!-- gear only; aria-label="Settings" names it for screen readers -->
     </button>
 
     <!-- Floor switcher, top right. Outside <main> so taps don't start a map drag. -->
@@ -188,7 +187,7 @@
         <DirectionIcon :type="directionView.icon" class="direction-card-icon" /> <!-- components/DirectionIcon.vue -->
         <div>
           <div class="direction-action">{{ directionView.action }}</div> <!-- what to do: the big text -->
-          <div class="direction-detail">{{ directionView.detail }}</div> <!-- how far, in steps: small -->
+          <div v-if="directionView.detail" class="direction-detail">{{ directionView.detail }}</div> <!-- "ahead", or where: small; none when the turn is right here -->
         </div>
       </div>
       <div v-if="thenView" class="direction-then">
@@ -402,7 +401,7 @@ const mapContainer = ref(null) // ref(): a value the page reacts to; read/write 
 const mapImage = ref(null) // the <img> floor plan
 const sheet = ref(null) // the bottom sheet <section>
 const settingsOpen = ref(false) // settings panel showing (Settings button, top left)
-const legendShown = ref(true) // legend colours drawn on the map; the Legend switch in the settings panel turns them off
+const legendShown = ref(false) // legend colours drawn on the map: off until the Legend switch in the settings panel turns them on
 const directionBar = ref(null) // the turn-by-turn banner at the top while a route is showing
 
 const error = ref('') // shown on screen whenever it isn't empty
@@ -605,9 +604,26 @@ function goToMyLocation() {
   showPoint(arrowLocation.value ?? startPoint.value, startScale())
 }
 
-// Keep the arrow centred as live fixes come in, until the user drags the map away
+// Keep the arrow centred as live fixes come in. After the user drags the map away (or while the route overview shows),
+// the map stays put until the arrow nears the edge of the screen; then it follows the arrow again, so it never walks off.
+const RESUME_AFTER_MS = 5000 // right after a drag the user is looking around: don't pull the map back yet
+const EDGE_MARGIN = 48 // px; closer than this to the edge of the visible map counts as leaving it
+let lastUserMove = 0 // when the user last dragged, pinched or scrolled the map (Date.now())
+
+function arrowOnScreen(point) { // is the arrow inside the visible map: below the top buttons/banner, above the sheet
+  const { clientWidth, clientHeight } = mapContainer.value
+  const top = directionBar.value ? directionBar.value.offsetTop + directionBar.value.offsetHeight : 70 // the banner, or the Settings/floor buttons
+  const x = toScreenX(point.x), y = toScreenY(point.y)
+  return x >= EDGE_MARGIN && x <= clientWidth - EDGE_MARGIN && y >= top + EDGE_MARGIN && y <= clientHeight - sheetHeight.value - EDGE_MARGIN
+}
+
 watch(() => ready.value && shownArrow.value, point => { // the arrow as drawn, so the view moves with it along the route
-  if (!point || !following.value || step.value === 'pick' || isPanning.value) return
+  if (!point || step.value === 'pick' || isPanning.value) return
+  if (!following.value) {
+    if (animationFrame) return // the map is gliding somewhere (route overview, compass button): judge once it's there
+    if (Date.now() - lastUserMove < RESUME_AFTER_MS || (point.floor === mapFloor.value && arrowOnScreen(point))) return // still in view (or just dragged): leave the map where it is
+    following.value = true // about to leave the screen: follow it again
+  }
   followPoint(point) // chase, not flyTo: fixes arrive many times a second and a restarted flyTo never gets going
 })
 
@@ -836,6 +852,7 @@ function toLocal(event) {
 
 function handleWheel(event) {
   stopAnimation()
+  lastUserMove = Date.now()
   const { x, y } = toLocal(event)
   // exp() gives smooth zooming for both mouse wheels and trackpads
   zoomAt(Math.exp(-event.deltaY * 0.0015), x, y)
@@ -858,7 +875,7 @@ function pinchInfo() {
 
 function onPointerDown(event) { // finger or mouse pressed on the map
   stopAnimation()
-  following.value = false // the user is looking around; the compass button brings the dot back
+  // following stays on for a tap; it stops once this turns out to be a drag or pinch (onPointerMove)
   // Close the keyboard when the user goes back to the map
   document.activeElement?.blur()
 
@@ -869,7 +886,10 @@ function onPointerDown(event) { // finger or mouse pressed on the map
 
   isPanning.value = true
   tapStart = pointers.size === 1 ? { ...point, time: event.timeStamp } : null
-  if (pointers.size === 2) lastPinch = pinchInfo()
+  if (pointers.size === 2) {
+    lastPinch = pinchInfo()
+    following.value = false // pinching: the user is looking around; the map follows again if the arrow nears the edge
+  }
 }
 
 function onPointerMove(event) { // finger or mouse moved: pan, or pinch-zoom with two fingers
@@ -882,7 +902,9 @@ function onPointerMove(event) { // finger or mouse moved: pan, or pinch-zoom wit
   // Moving more than a few pixels means it's a drag, not a tap
   if (tapStart && Math.hypot(current.x - tapStart.x, current.y - tapStart.y) > 10) {
     tapStart = null
+    following.value = false // a drag: the user is looking around; the map follows again if the arrow nears the edge
   }
+  if (!tapStart) lastUserMove = Date.now() // dragging or pinching: hold off pulling the map back to the arrow
 
   if (marking.value && !tapStart) marking.value.moved = true // a drag, not a tap
   if (pointers.size === 1) {
@@ -914,7 +936,7 @@ const route = ref(null) // the leg on screen (useFloorRoute): { points: [{ x, y 
 const routeLoading = ref(false) // true while the route is being found (disables the button)
 const ROUTE_PADDING = 40 // px kept around the route when zooming to fit it
 const started = ref(false) // Start pressed for this route: hides the button; Find Route and End reset it
-const NAV_ZOOM = 1.5 // zoom once you start, × the starting zoom (closer, so turns are easy to see)
+const NAV_ZOOM = 1 // zoom once you start, × the starting zoom (1 = same as when the map opens, about 15 m across the screen; higher = closer)
 
 const routePoints = computed(() => // "x1,y1 x2,y2 ..." for the <polyline>
   route.value.points.map(({ x, y }) => `${x},${y}`).join(' ')
@@ -1128,6 +1150,7 @@ watch(routePosition, onRoute => { // once per update, so the tracker's clock run
 })
 watch(route, () => routeTracker.reset(), { flush: 'sync' }) // a new route starts off the line until you're near it
 
+
 // What to tell you now (utils/directions.ts): from your place on the route and the way you're facing. Without a
 // location on the route's floor, from the start of the route.
 const instruction = computed(() => {
@@ -1137,26 +1160,19 @@ const instruction = computed(() => {
   return instructionAt(directions.value, here, onRoute, routePosition.value ? userLocation.value.headingDeg ?? null : null) // the heading (live location only) says "turn around"
 })
 
-// Distances are shown in steps: easier to picture than metres while walking, but kept small next to the action
-const STEP_LENGTH_M = 0.7 // an average walking step (the PDR's steps are 0.5–0.9 m)
-function formatSteps(m) {
-  const steps = Math.max(1, Math.round(m / STEP_LENGTH_M))
-  const shown = steps > 20 ? Math.round(steps / 5) * 5 : steps // nobody counts past 20: round to 5s
-  return `${shown} ${shown === 1 ? 'step' : 'steps'}`
-}
-
+// No step counts: "ahead" while a turn is still coming; at the turn (within NOW_M) just the action, e.g. "Turn left"
 const TO_ROUTE_TEXT = { left: 'Turn left to the route', right: 'Turn right to the route', straight: 'Walk to the route' }
 
-const directionView = computed(() => { // the banner: icon, the action (big) and how far (small)
+const directionView = computed(() => { // the banner: icon, the action (big) and "ahead" or where (small)
   const now = instruction.value
   if (!now) return null
-  const soon = now.distanceM < NOW_M ? 'now' : `in ${formatSteps(now.distanceM)}`
+  const soon = now.distanceM < NOW_M ? 'now' : 'ahead'
   switch (now.action) {
-    case 'exit': return { icon: 'exit', action: 'Exit the room', detail: now.distanceM < NOW_M ? 'the door is here' : `door in ${formatSteps(now.distanceM)}` }
-    case 'left': return { icon: 'left', action: 'Turn left', detail: soon }
-    case 'right': return { icon: 'right', action: 'Turn right', detail: soon }
+    case 'exit': return { icon: 'exit', action: 'Exit the room', detail: now.distanceM < NOW_M ? 'the door is here' : 'the door is ahead' }
+    case 'left': return { icon: 'left', action: 'Turn left', detail: now.distanceM < NOW_M ? '' : 'ahead' }
+    case 'right': return { icon: 'right', action: 'Turn right', detail: now.distanceM < NOW_M ? '' : 'ahead' }
     case 'around': return { icon: 'around', action: 'Turn around', detail: 'the route is behind you' }
-    case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: soon }
+    case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: `${route.value.room.label} is ahead` }
     case 'arrived': return { icon: 'arrive', action: 'You\'ve arrived', detail: route.value.room.label }
     case 'floor': { // end of this floor's leg: the stairs/elevator to the next one
       const { connector, toFloor } = route.value.next
@@ -1165,7 +1181,7 @@ const directionView = computed(() => { // the banner: icon, the action (big) and
     default: return { // 'to-route': off the line, so point back to it
       icon: now.side ?? 'straight',
       action: TO_ROUTE_TEXT[now.side] ?? 'Back to the route',
-      detail: `${formatSteps(now.distanceM)} away`
+      detail: 'follow the line on the map'
     }
   }
 })
@@ -1552,11 +1568,12 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   position: absolute;
   top: max(16px, env(safe-area-inset-top)); /* same height as the floor toggle */
   left: 16px;
-  height: 46px; /* matches the floor toggle (36px buttons + padding + border) */
+  width: 46px; /* round: same height as the floor toggle (36px buttons + padding + border) */
+  height: 46px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 16px 0 12px;
+  justify-content: center; /* gear in the middle */
+  padding: 0;
   border: 1px solid var(--color-border);
   border-radius: 999px;
   background: var(--color-surface);
@@ -1570,8 +1587,8 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
 }
 
 .settings-button svg {
-  width: 18px;
-  height: 18px;
+  width: 22px; /* a bit bigger now that it's on its own */
+  height: 22px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
