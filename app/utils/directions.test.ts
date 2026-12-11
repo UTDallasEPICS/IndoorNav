@@ -128,6 +128,13 @@ describe('starting in a room', () => {
     expect(buildDirections(points, turns, 1, WIDTH_PER_METER, big).steps.map(s => s.type)).toEqual(['exit', 'left', 'arrive'])
   })
 
+  it('says nothing about exiting when the whole route stays in the room', () => {
+    const hall: [number, number][] = [[0.3, 0.95], [0.9, 0.95], [0.9, 0.6], [0.3, 0.6]] // holds the whole route
+    const inRoom = buildDirections(points, turns, 1, WIDTH_PER_METER, hall)
+    expect(inRoom.steps.map(s => s.type)).toEqual(['right', 'left', 'arrive'])
+    expect(instructionAt(inRoom, points[0]!, locateOnRoute(inRoom, points[0]!, null), null).action).toBe('right')
+  })
+
   it('still says exit when the route starts outside the room', () => {
     const away = buildDirections(points, turns, 1, WIDTH_PER_METER, [[0.3, 0.95], [0.4, 0.95], [0.4, 0.85], [0.3, 0.85]]) // a room 10 m left of the start
     const where = { x: 0.37, y: 0.9 }

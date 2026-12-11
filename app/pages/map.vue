@@ -62,6 +62,20 @@
         />
       </template>
 
+      <!-- Expo booths (public/maps/spn-booths.json): a numbered circle on each table. Same size on screen at any zoom. -->
+      <template v-if="ready">
+        <div
+          v-for="booth in boothsHere"
+          :key="booth.table"
+          class="booth-marker"
+          :class="{ selected: selectedBooth === booth || openBooth === booth }"
+          :title="`Table ${booth.table} · ${booth.team}`"
+          :style="{ transform: `translate(${toScreenX(booth.x)}px, ${toScreenY(booth.y)}px)` }"
+          @pointerdown.stop
+          @click="editingBooths ? selectBooth(booth) : (openBooth = booth)"
+        >{{ booth.table }}</div> <!-- tap: show the project card (or pick it, when placing tables); pointerdown.stop: no map drag -->
+      </template>
+
       <!-- Destination room filled in. Same size and position as the floor plan, and its
            viewBox is 0–1 so the outline's fractions can be used as-is. -->
       <Transition name="room-fill"> <!-- fades the fill in/out using the .room-fill-* classes in the CSS -->
@@ -140,6 +154,13 @@
         <div class="marker-disc" /> <!-- bottom: white disc, so the marker stands out on any part of the map -->
         <div class="marker-accuracy" :style="{ width: `${accuracySize}px`, height: `${accuracySize}px` }" /> <!-- middle: see-through green circle; you're probably inside it -->
         <AppLogo :size="28" class="marker-arrow" :style="{ transform: `translate(-50%, -50%) rotate(${markerRotation}deg)` }" /> <!-- top: the arrow, turned to your heading (components/AppLogo.vue) -->
+      </div>
+
+      <!-- Placing booths on a laptop: pnpm dev, open /map?editBooths, drag the circles, then Copy and send the JSON -->
+      <div v-if="editingBooths" class="booth-editor" @pointerdown.stop>
+        <span>{{ selectedBooth ? `Click where table ${selectedBooth.table} goes` : 'Click a table number' }}</span>
+        <button type="button" @click="copyBooths">{{ boothsCopied ? 'Copied!' : 'Copy positions' }}</button>
+        <button type="button" @click="resetBooths">Reset</button>
       </div>
 
       <div v-if="!ready && !error" class="status"> <!-- until the map and rooms have loaded -->
@@ -350,6 +371,9 @@
       </template>
     </section>
 
+    <!-- Expo booth card: team, project and description of the tapped table (components/BoothCard.vue) -->
+    <BoothCard :booth="openBooth" @close="openBooth = null" @directions="directionsToBooth" />
+
     <!-- Settings panel slides up over the sheet: avoid stairs, permissions, legend (components/SettingsPanel.vue) -->
     <SettingsPanel
       v-model:shown="legendShown"
@@ -429,6 +453,11 @@ const legendPointsHere = computed(() => legendShapes.value.points.filter(point =
 watch(() => rooms.value.length && legendShapes.value.missing, missing => { // a typo in the JSON shows up in the console, not silently
   if (missing?.length) console.warn('Legend rooms not found:', missing.map(entry => `${entry.number} ${entry.name}`))
 })
+
+// Expo booths: [{ table, team, area, floor, x, y, estimate }]; estimate: true = spot not checked in person yet
+const booths = ref([])
+const boothsHere = computed(() => booths.value.filter(booth => booth.floor === mapFloor.value)) // only the floor on screen
+const openBooth = ref(null) // the table whose card is showing (BoothCard); null = none
 
 // Where the map opens: the main lobby (or the middle of level 1 if it's missing)
 const startPoint = computed(() =>
@@ -523,6 +552,66 @@ async function loadLegend() { // the map still works without it, so a failure is
   } catch (err) {
     console.error('Failed to load the map legend.', err)
   }
+}
+
+async function loadBooths() { // the map still works without them, so a failure is only logged
+  try {
+    booths.value = await $fetch('/maps/spn-booths.json')
+    if (editingBooths) applySavedBoothMoves()
+  } catch (err) {
+    console.error('Failed to load the expo booths.', err)
+  }
+}
+
+function directionsToBooth(booth) { // the popup's Get Directions button: same as searching the table and pressing Find Route
+  openBooth.value = null
+  destination.value = `Table ${booth.table} · ${booth.team}` // the label namedRooms gives it
+  findRoute()
+}
+
+// ---- Placing booths (dev only: pnpm dev, then open /map?editBooths on a laptop) ----
+// Click a circle to pick it, then click the map where that table is; dragging the map still pans it
+
+const editingBooths = import.meta.dev && useRoute().query.editBooths !== undefined // never on in the phone build
+const BOOTH_MOVES_KEY = 'booth-moves' // drags kept in this browser, so a reload doesn't lose them
+const selectedBooth = ref(null) // the circle clicked, waiting for a click on the map
+const boothsCopied = ref(false)
+
+function applySavedBoothMoves() {
+  const moves = JSON.parse(localStorage.getItem(BOOTH_MOVES_KEY) ?? '{}') // { [table]: { x, y, estimate } }
+  booths.value = booths.value.map(booth => ({ ...booth, ...moves[booth.table] }))
+}
+
+function selectBooth(booth) {
+  if (!editingBooths) return
+  selectedBooth.value = selectedBooth.value === booth ? null : booth // clicking it again lets go
+}
+
+function placeBooth(point) { // point: { x, y } in px inside the map container (toLocal)
+  const booth = selectedBooth.value
+  selectedBooth.value = null
+  booth.x = round5((point.x - offsetX.value) / (imageWidth.value * scale.value)) // screen px -> map fraction (toScreenX backwards)
+  booth.y = round5((point.y - offsetY.value) / (imageHeight.value * scale.value))
+  booth.estimate = false // placed by hand now
+  const moves = JSON.parse(localStorage.getItem(BOOTH_MOVES_KEY) ?? '{}')
+  moves[booth.table] = { x: booth.x, y: booth.y, estimate: false }
+  localStorage.setItem(BOOTH_MOVES_KEY, JSON.stringify(moves))
+}
+
+async function copyBooths() { // same layout as public/maps/spn-booths.json: one table per line
+  const text = `[\n${booths.value.map(booth => ` ${JSON.stringify(booth)}`).join(',\n')}\n]\n`
+  await navigator.clipboard.writeText(text)
+  boothsCopied.value = true
+  setTimeout(() => { boothsCopied.value = false }, 2000)
+}
+
+function resetBooths() { // back to the positions in the JSON file
+  localStorage.removeItem(BOOTH_MOVES_KEY)
+  loadBooths()
+}
+
+function round5(value) {
+  return Math.round(value * 1e5) / 1e5 // 5 decimals, like the rooms JSON
 }
 
 function setupView() { // first fit of the map
@@ -910,6 +999,8 @@ function onPointerUp(event) { // finger or mouse lifted (no double-tap zoom: qui
   pointers.delete(event.pointerId)
   lastPinch = pointers.size === 2 ? pinchInfo() : null
   isPanning.value = pointers.size > 0 // drop the marker once every finger is up
+  if (tapStart && selectedBooth.value) placeBooth(tapStart) // a click (not a drag) while placing a table: move it here
+  else if (tapStart) openBooth.value = null // a tap on the map closes the booth card
   tapStart = null
 }
 
@@ -928,12 +1019,14 @@ const routePoints = computed(() => // "x1,y1 x2,y2 ..." for the <polyline>
   route.value.points.map(({ x, y }) => `${x},${y}`).join(' ')
 )
 
-// Rooms (on every floor) that have a name, labelled "LOBBY (1.1)" for the suggestions list
-const namedRooms = computed(() =>
-  rooms.value
+// Rooms (on every floor) that have a name, labelled "LOBBY (1.1)" for the suggestions list.
+// Expo booths come first, labelled "Table 9 · BrainCharge Software"; "table 9" or the team name finds them too.
+const namedRooms = computed(() => [
+  ...booths.value.map(booth => ({ ...booth, number: `table ${booth.table}`, name: booth.team, label: `Table ${booth.table} · ${booth.team}` })),
+  ...rooms.value
     .filter(room => room.name)
     .map(room => ({ ...room, label: `${room.name} (${room.number})` }))
-)
+])
 
 const suggestionsOpen = ref(false) // true while the input is focused, until a suggestion is picked
 const MAX_SUGGESTIONS = 30
@@ -1064,7 +1157,9 @@ async function findRoute() { // "Find Route" button: find the room, work out the
   try {
     const newLegs = await planLegs(start, room) // A* runs right here on the phone, once per floor, then finds each leg's turns
     if (step.value !== 'destination') return // the 📍 button was tapped while waiting
-    const startRoom = enclosingRoom(rooms.value.filter(r => r.floor === start.floor), start) // starting inside a room (not a hallway)? then step one is leaving it
+    const floorRooms = rooms.value.filter(r => r.floor === start.floor)
+    const enclosing = enclosingRoom(floorRooms, start) // starting inside a room (not a hallway)? then step one is leaving it
+    const startRoom = enclosing && room.floor === start.floor && enclosingRoom(floorRooms, room) === enclosing ? null : enclosing // unless the destination is in that room too (table to table)
     setLegs(newLegs, { room, startRoom }) // sets route to the first leg, which draws the line and starts the directions
   } catch (err) {
     console.error(err)
@@ -1155,7 +1250,7 @@ const directionView = computed(() => { // the banner: icon, the action (big) and
     case 'left': return { icon: 'left', action: 'Turn left', detail: now.distanceM < NOW_M ? '' : 'ahead' }
     case 'right': return { icon: 'right', action: 'Turn right', detail: now.distanceM < NOW_M ? '' : 'ahead' }
     case 'around': return { icon: 'around', action: 'Turn around', detail: 'the route is behind you' }
-    case 'arrive': return { icon: 'arrive', action: 'Arrive', detail: `${currentLeg.value.room.label} is ahead` }
+    case 'arrive': return { icon: 'straight', action: 'Follow the path', detail: `${currentLeg.value.room.label} is ahead` } // no turns left: just walk the line
     case 'arrived': return { icon: 'arrive', action: 'You\'ve arrived', detail: currentLeg.value.room.label }
     case 'floor': { // end of this floor's leg: the stairs/elevator to the next one
       const { connector, toFloor } = currentLeg.value.next
@@ -1226,6 +1321,7 @@ onMounted(() => { // runs once the page is on screen in the browser
 
   loadRooms()
   loadLegend()
+  loadBooths()
   FLOORS.forEach(option => loadRouteGrid(option.level).catch(() => {})) // start loading each floor's grid now so Find Route is quick; errors show when it's pressed
   startLocation() // BLE positioning; if it's unavailable the user just places themselves by hand
   window.addEventListener('touchend', askMotionOnFirstTap, { passive: true })
@@ -1311,6 +1407,53 @@ onBeforeUnmount(() => { // runs when leaving the page: stop animations and liste
   border-radius: 50%;
   background: var(--c);
   pointer-events: none;
+}
+
+.booth-marker { /* expo table: a numbered circle; tap it for the project card */
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px; /* centres the circle on the point */
+  border: 2px solid white; /* stands out on walls and room fills */
+  border-radius: 50%;
+  background: var(--color-booth);
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+  cursor: pointer;
+}
+
+.booth-marker::after { /* bigger invisible tap target than the 22px circle */
+  content: '';
+  position: absolute;
+  inset: -10px;
+}
+
+.booth-marker.selected { /* card open, or picked and waiting for a click on the map: green, same spot and size */
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.booth-editor { /* toolbar for placing booths, top middle */
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 5;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--color-surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+  font-size: 14px;
+  white-space: nowrap;
 }
 
 .room-highlight {

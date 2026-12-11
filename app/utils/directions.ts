@@ -78,9 +78,10 @@ export function buildDirections(points: MapPoint[], turns: Turn[], heightPerWidt
   }
   const totalM = alongM[alongM.length - 1] ?? 0
   let steps: Step[] = turns.map(turn => ({ type: turn.direction, angle: turn.angle, atM: alongM[turn.index] ?? 0 }))
+  const out = startRoom ? points.findIndex(point => !inside(point, startRoom)) : -1
+  if (startRoom && out === -1) startRoom = null // the whole route stays in the room (e.g. table to table): nothing to exit
   if (startRoom) { // the door: where the route first leaves the room. Turns before it are inside the room, so they're dropped.
-    const out = points.findIndex(point => !inside(point, startRoom))
-    let doorM = out === -1 ? totalM : alongM[out]!
+    let doorM = alongM[out]!
     if (out > 0) { // the wall is somewhere between the last point inside and the first outside: halve the gap until it's found
       const a = points[out - 1]!, b = points[out]!
       let lo = 0, hi = 1 // fractions of that segment: lo is inside, hi is outside
